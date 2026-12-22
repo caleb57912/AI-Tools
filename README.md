@@ -2,65 +2,48 @@
 
 # 🤖 AI Tools
 
-**Free tools I built with AI to solve everyday computer headaches.**
+**Free, simple tools I built with AI to solve everyday computer headaches.**
 
 <img src="https://img.shields.io/badge/Tools-1_available-2EA043?style=for-the-badge">
 <img src="https://img.shields.io/badge/Built_with-Claude-D97757?style=for-the-badge&logo=claude&logoColor=white">
-<img src="https://img.shields.io/badge/Runs-Offline-0A7E8C?style=for-the-badge">
+<img src="https://img.shields.io/badge/Price-Free-0A7E8C?style=for-the-badge">
 
 </div>
 
 ---
 
-> ### 📖 Start here: [**Password Cleanup Tool →**](password-cleanup-tool/)
-> Puts years of saved browser passwords into one tidy list and shows you which ones to change.
->
-> ⬇️ [**Download for Windows →**](../../releases/latest) nothing to install
+Pick a tool below. Each one has its own page that explains what it does, how to get it and how to use it. You don't need to know how to code.
 
-## 🎯 Mission
+## 🔑 Password Cleanup Tool
 
-Turn annoying computer chores into simple tools anyone can use, no technical background needed.
+**Passwords saved in three different browsers? This puts them in one clean list and tells you which ones to change.**
 
-## 🗂️ Tools
+<a href="password-cleanup-tool/"><img src="password-cleanup-tool/images/step-3-passwords-to-change.png" alt="Password Cleanup Tool listing reused and compromised passwords, using made-up sample data" width="720"></a>
 
-| Tool | What it does | Runs on | Status |
-|---|---|---|---|
-| [**Password Cleanup Tool**](password-cleanup-tool/) | Combines browser and LastPass password exports, removes duplicates, and flags reused or compromised passwords | Windows, or any modern browser with fewer features | ✅ Available |
+- 🧹 **Removes duplicates** across Chrome, Edge, Brave, Firefox and LastPass
+- 🚨 **Finds risky passwords** that you reuse or that you know were leaked
+- 🔌 **Works offline**, so your passwords never leave your computer
 
-## 🔑 Featured: Password Cleanup Tool
-
-![Password Cleanup Tool with sample data](password-cleanup-tool/screenshot.png)
-
-| | |
+| I want to... | Go to |
 |---|---|
-| 📥 **Combine** | Reads password exports from Chrome, Edge, Brave, Firefox and LastPass |
-| 🧹 **Clean** | Removes duplicates and points out sites saved with more than one password |
-| 🚨 **Check** | Flags reused passwords, plus any you list as compromised |
-| 📤 **Move** | Builds import files for LastPass and MyGlue |
-| 🔌 **Offline** | Your passwords stay on your computer, and your original files are never changed |
+| See what it does | [**Password Cleanup Tool →**](password-cleanup-tool/) |
+| Get it for Windows | [**⬇️ Download the app**](https://github.com/caleb57912/AI-Tools/releases/download/password-cleanup-tool-v2.0/PasswordCleanupTool.exe) |
+| Follow the steps with pictures | [**How to use it →**](password-cleanup-tool/how-to-use/) |
+| Use it on a Mac or Linux computer | [**Browser version →**](password-cleanup-tool/browser-version/) |
+| Read the code | [**Source code →**](password-cleanup-tool/source/) |
 
 ## 💡 How these are made
 
-The code here is written with Claude, Anthropic's AI assistant. I bring the problem and make the design decisions, and the AI writes the code.
+I bring the problem and make the design decisions. Claude, Anthropic's AI assistant, writes the code. All of it is here for anyone to read.
 
-## 🔗 Related work
+## 🔗 My other work
 
 | Repo | Focus |
 |---|---|
-| [Coding-Projects](https://github.com/caleb57912/Coding-Projects) | The code I write to get better at programming and to solve real security and IT problems |
 | [SOC-Homelab](https://github.com/caleb57912/SOC-Homelab) | Detect and respond: a SOC segment defending my home network |
 | [Threat-Triages](https://github.com/caleb57912/Threat-Triages) | Real EDR and email alert triages from IT operations work |
+| [Coding-Projects](https://github.com/caleb57912/Coding-Projects) | The code I write to get better at programming |
 | [AWS-Migration-Design](https://github.com/caleb57912/AWS-Migration-Design) | Cloud architecture: a healthcare workload migration design |
-
-## 📁 Repository map
-
-| Folder | What's inside |
-|---|---|
-| [`password-cleanup-tool/`](password-cleanup-tool) | **The app's instructions, source code and browser version** |
-
-## 🔒 Privacy & sanitization
-
-Screenshots use sample data, never real accounts. Password exports and reports are blocked from this repo by `.gitignore`.
 
 ---
 

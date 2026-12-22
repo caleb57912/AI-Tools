@@ -1,63 +1,71 @@
 <div align="center">
 
-# 🔑 Password Cleanup Tool
+<img src="images/icon.png" alt="" width="96">
 
-**Turns messy password exports into one clean list and shows which passwords to change.**
+# Password Cleanup Tool
 
-<img src="https://img.shields.io/badge/Version-2.0-2EA043?style=for-the-badge">
-<img src="https://img.shields.io/badge/Platform-Windows-0078D4?style=for-the-badge">
-<img src="https://img.shields.io/badge/Language-C%23-512BD4?style=for-the-badge&logo=dotnet&logoColor=white">
+**Turns scattered browser passwords into one clean list, and shows which ones to change.**
+
+[<img src="https://img.shields.io/badge/⬇_Download_for_Windows-2EA043?style=for-the-badge" alt="Download for Windows" height="40">](https://github.com/caleb57912/AI-Tools/releases/download/password-cleanup-tool-v2.0/PasswordCleanupTool.exe)
+
+Free · Nothing to install · Works offline
+
+[How to use it](how-to-use/) · [Browser version](browser-version/) · [Source code](source/) · [← All tools](../README.md)
 
 </div>
 
 ---
 
-![Password Cleanup Tool with sample data](screenshot.png)
+## 🤔 The problem it solves
 
-## ⬇️ Get it
+Browsers have been saving your passwords for years. Now the same login is in Chrome and Firefox, some sites have two different passwords saved, and one old password is used everywhere. Sorting that out by hand takes hours.
 
-| Version | How | What you get |
-|---|---|---|
-| **Windows app** | Download `PasswordCleanupTool.exe` from the [latest release](../../../releases/latest) and open it | Everything |
-| **Browser version** | Save [web-version.html](web-version.html) to your computer and open it in a browser | Removes duplicates and finds reused or compromised passwords, but doesn't make LastPass or MyGlue files |
+This tool reads the password lists your browsers can export and does the sorting for you.
 
-There is nothing to install. The app isn't code-signed, so Windows may show a warning the first time.
+![The app listing reused and compromised passwords, using made-up sample data](images/step-3-passwords-to-change.png)
 
-## ▶️ Use it
+*All pictures here use made-up accounts.*
 
-1. **Export your passwords** as a CSV file from the password settings of each browser, or from LastPass.
-2. Click **Select CSV files** and choose all of them.
-3. If you know some passwords were in a breach, paste them in, one per line.
-4. Tick the lists you want, look over the preview, and click **Save list(s)**.
-5. **Clean up.** Once you've checked the results, delete the exports and saved lists that contain passwords.
+## ✨ What you get
 
-## 📤 What you can save
+| | |
+|---|---|
+| 🧹 **One clean list** | Duplicates are removed. If a site has two different passwords saved, both are kept and pointed out so you can check which is current |
+| 🚨 **A list of passwords to change** | Shows every site that shares a password, and any password you say was leaked |
+| 📤 **A file ready for a password manager** | Makes an import file for LastPass, sorted into folders, or for MyGlue |
 
-| List | File | Contains passwords |
-|---|---|---|
-| Clean list without duplicates | `Logins-Deduped.csv` | Yes |
-| Passwords to change | `Passwords-To-Change.xlsx` | Only if you tick the box |
-| LastPass import | `LastPass-Import.csv` | Yes |
-| MyGlue import | `MyGlue-Import.csv` | Yes |
+## 🚀 How it works
 
-## 🔒 Good to know
+1. **Export** your saved passwords from each browser.
+2. **Open** those files in the app.
+3. **Tick** the lists you want and save them.
 
-- Files with passwords are plain text, so anyone who can open them can read them. Don't email them or leave them in a synced folder.
-- The app doesn't look up breaches online. It only checks against the passwords you paste in.
-- Browser and LastPass exports leave out things like attachments. Check the import before deleting anything from the original.
+[**Follow the full steps with pictures →**](how-to-use/)
 
-## 🛠️ Build it yourself
+## 🔒 Is it safe?
 
-You need the .NET SDK on Windows. The app targets .NET Framework 4.6.2.
+- **It works offline.** The app never sends your passwords anywhere.
+- **It keeps nothing.** Only the lists you choose to save are written to your computer.
+- **Your original files are never changed.**
+- **The code is public.** Anyone can [read it](source/). The download is [built from it by GitHub](../.github/workflows/password-cleanup-tool.yml).
 
-```powershell
-dotnet build -c Release
-```
+Exported password files are plain text that anyone can open, so delete them when you're done. The [last step of the guide](how-to-use/#5-clean-up) covers this.
+
+## ❓ Questions
+
+**Windows warned me about the app. Why?**
+The app isn't code-signed, which is a paid certificate, so Windows doesn't recognize the publisher.
+
+**Does it check whether my passwords were leaked?**
+Not online. You paste in the passwords you know were leaked, and it finds every site that uses them.
+
+**I don't have Windows.**
+Use the [browser version](browser-version/). It does the cleanup and the password check, but doesn't make password manager files.
 
 ---
 
 <div align="center">
 
-[← Back to AI Tools](../README.md)
+[How to use it](how-to-use/) · [Browser version](browser-version/) · [Source code](source/) · [← All tools](../README.md)
 
 </div>
