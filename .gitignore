@@ -1,0 +1,14 @@
+# Build output
+bin/
+obj/
+*.exe
+
+# Password exports, reports and diagnostic output never belong here
+*.csv
+*.xlsx
+*.dmp
+*.zip
+*.log
+
+# Attached to GitHub Releases instead of being committed
+release/

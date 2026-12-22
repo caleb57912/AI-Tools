@@ -1,0 +1,311 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; form-action 'none'; base-uri 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Password Cleanup Tool</title>
+<style>
+  :root { color-scheme: light dark; --line: light-dark(#cfd4da, #444b54); --soft: light-dark(#f3f5f7, #23272d); --accent: #1f5fbf; --bad: light-dark(#b3261e, #ff8a80); }
+  body { font: 15px/1.5 "Segoe UI", system-ui, sans-serif; max-width: 1000px; margin: 0 auto; padding: 24px; }
+  h1 { font-size: 22px; margin: 0; }
+  h2 { font-size: 16px; margin: 24px 0 6px; }
+  p { margin: 4px 0; }
+  textarea { width: 100%; height: 110px; box-sizing: border-box; font: 14px Consolas, monospace; padding: 8px; }
+  button { font: inherit; padding: 8px 16px; border: 1px solid var(--accent); border-radius: 4px; background: var(--accent); color: #fff; cursor: pointer; }
+  button.plain { background: transparent; color: inherit; border-color: var(--line); }
+  button:disabled { opacity: .45; cursor: default; }
+  .row { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; margin: 12px 0; }
+  #status { background: var(--soft); border-left: 4px solid var(--accent); padding: 10px 14px; margin-top: 20px; white-space: pre-line; }
+  #status.fail { border-color: var(--bad); }
+  .scroll { overflow-x: auto; }
+  table { border-collapse: collapse; width: 100%; }
+  th, td { text-align: left; padding: 6px 10px; border-bottom: 1px solid var(--line); vertical-align: top; overflow-wrap: break-word; }
+  th { background: var(--soft); }
+  td.pw { font-family: Consolas, monospace; white-space: pre-wrap; }
+  td.bad { color: var(--bad); font-weight: 600; }
+  tr.first td { border-top: 2px solid var(--line); }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<h1>Password Cleanup Tool</h1>
+<p>Works offline. Nothing leaves this computer, and your original files are never changed.</p>
+
+<h2><label for="files">1. Select password exports (.csv)</label></h2>
+<input type="file" id="files" accept=".csv" multiple>
+<p id="loaded"></p>
+
+<h2><label for="breached">2. Compromised credentials (optional)</label></h2>
+<p>One per line: a password, or username:password.</p>
+<textarea id="breached" spellcheck="false" autocomplete="off" autocapitalize="off"></textarea>
+
+<h2>3. Choose an action</h2>
+<div class="row">
+  <button id="dedupe" disabled>Delete duplicate rows</button>
+  <button id="audit" disabled>Find reused and compromised passwords</button>
+</div>
+
+<div id="status" role="status" hidden></div>
+<div class="row" id="tools" hidden>
+  <button id="save" class="plain"></button>
+  <label><input type="checkbox" id="show"> Show passwords</label>
+</div>
+<div class="scroll"><table id="results" hidden></table></div>
+
+<script>
+// ===================== VARIABLES =====================
+const DEDUPED_NAME    = 'Logins-Deduped.csv';
+const REPORT_NAME     = 'Passwords-To-Change.csv';
+const MATCH_COLUMNS   = ['url', 'username', 'password', 'note'];
+const IGNORE_URL_PATH = true;
+const REUSE_THRESHOLD = 2;
+const PASSWORD_MASK   = '\u2022'.repeat(8);
+// =====================================================
+
+const byId = id => document.getElementById(id);
+let rows = [], columns = [], columnTitles = [], saveAction = null, lastTable = null;
+
+// Split CSV text into records, honoring quoted commas, quotes and line breaks
+function parseCsv(text) {
+  const records = [];
+  let record = [], field = '', quoted = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (quoted) {
+      if (c !== '"') field += c;
+      else if (text[i + 1] === '"') { field += '"'; i++; }
+      else quoted = false;
+    }
+    else if (c === '"' && field === '') quoted = true;
+    else if (c === ',') { record.push(field); field = ''; }
+    else if (c === '\n' || c === '\r') {
+      if (c === '\r' && text[i + 1] === '\n') i++;
+      record.push(field); records.push(record); record = []; field = '';
+    }
+    else field += c;
+  }
+  if (quoted) throw new Error('has an unclosed quote, so it may be cut off. Export it again.');
+  if (field !== '' || record.length) { record.push(field); records.push(record); }
+  return records.filter(r => r.length > 1 || r[0] !== '');
+}
+
+// Read as UTF-8, falling back to the Windows code page Excel can save in
+async function readText(file) {
+  const bytes = await file.arrayBuffer();
+  try { return new TextDecoder('utf-8', { fatal: true }).decode(bytes); }
+  catch { return new TextDecoder('windows-1252').decode(bytes); }
+}
+
+// Turn one export into row objects after checking its columns
+async function loadFile(file) {
+  const records = parseCsv(await readText(file));
+  if (!records.length) throw new Error('is empty. Choose another file.');
+  const header = records[0].map(h => h.trim().toLowerCase());
+  const missing = ['url', 'username', 'password'].filter(c => !header.includes(c));
+  if (missing.length) throw new Error('is missing column(s): ' + missing.join(', ') + '. Use the original browser export with its header row.');
+  const broken = records.findIndex(r => r.length > header.length);
+  if (broken > 0) throw new Error('has too many columns in record ' + (broken + 1) + '. Fix that row or export the file again.');
+  return { header, titles: records[0].map(h => h.trim()), rows: records.slice(1).map(r => ({ source: file.name, data: Object.fromEntries(header.map((h, i) => [h, r[i] ?? ''])) })) };
+}
+
+// Reduce a URL to its site name so /login and /signup on one site match
+function getSite(url) {
+  if (IGNORE_URL_PATH) {
+    const match = url.trim().match(/^[a-z][a-z0-9+.-]*:\/\/(?:[^\/?#]*@)?([^\/?#]+)/i);
+    if (match) {
+      const standardPort = /^https:/i.test(url.trim()) ? /:443$/ : /:80$/;
+      return match[1].toLowerCase().replace(standardPort, '').replace(/^www\./, '');
+    }
+  }
+  return url.trim();
+}
+
+// Build a comparison key; passwords and notes stay case-sensitive
+const cleanUser = name => name.trim().toLowerCase();
+const rowKey = (data, keys) => JSON.stringify(keys.map(k =>
+  k === 'url' ? getSite(data.url) : k === 'username' ? cleanUser(data.username) : (data[k] ?? '')));
+
+function groupBy(items, getKey) {
+  const groups = new Map();
+  for (const item of items) {
+    const key = getKey(item);
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(item);
+  }
+  return groups;
+}
+
+const toCsv = table => table.map(r => r.map(v => '"' + String(v).replace(/"/g, '""') + '"').join(',')).join('\r\n') + '\r\n';
+const plural = (n, word) => n + ' ' + word + (n === 1 ? '' : 's');
+
+function download(name, text) {
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(new Blob([text], { type: 'text/csv;charset=utf-8' }));
+  link.download = name;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 10000);
+}
+
+function showStatus(text, failed) {
+  byId('status').hidden = false;
+  byId('status').className = failed ? 'fail' : '';
+  byId('status').textContent = text;
+}
+
+function clearResults() {
+  lastTable = null;
+  saveAction = null;
+  byId('status').hidden = byId('tools').hidden = byId('results').hidden = true;
+  byId('results').replaceChildren();
+  byId('show').checked = false;
+}
+
+// Draw the result table, masking passwords unless Show passwords is ticked
+function drawTable() {
+  const table = byId('results');
+  table.replaceChildren();
+  table.hidden = !lastTable || !lastTable.rows.length;
+  if (table.hidden) return;
+  const head = table.insertRow();
+  for (const title of lastTable.head) {
+    const cell = document.createElement('th');
+    cell.textContent = title;
+    head.append(cell);
+  }
+  for (const item of lastTable.rows) {
+    const line = table.insertRow();
+    if (item.first) line.className = 'first';
+    item.cells.forEach((value, i) => {
+      const cell = line.insertCell();
+      const isPassword = lastTable.head[i] === 'Password';
+      cell.textContent = isPassword && !byId('show').checked ? PASSWORD_MASK : value;
+      if (isPassword) cell.className = 'pw';
+      if (String(value).startsWith('Compromised') && lastTable.head[i] === 'Reason') cell.className = 'bad';
+    });
+  }
+}
+
+function showResults(head, tableRows, saveLabel, onSave) {
+  lastTable = { head, rows: tableRows };
+  saveAction = onSave;
+  byId('save').textContent = saveLabel;
+  byId('tools').hidden = false;
+  drawTable();
+}
+
+// Option 1: keep the first copy of each login and list conflicting passwords
+function removeDuplicates() {
+  clearResults();
+  const kept = [...groupBy(rows, r => rowKey(r.data, MATCH_COLUMNS)).values()].map(g => g[0]);
+  const text = toCsv([columnTitles, ...kept.map(r => columns.map(c => r.data[c] ?? ''))]);
+
+  // Re-read the clean file text and confirm it holds every unique login
+  const check = parseCsv(text).slice(1).map(r => rowKey(Object.fromEntries(columns.map((c, i) => [c, r[i]])), MATCH_COLUMNS));
+  const expected = kept.map(r => rowKey(r.data, MATCH_COLUMNS));
+  if (JSON.stringify(check) !== JSON.stringify(expected)) {
+    showStatus('RESULT: [FAIL] The clean list did not match the source, so nothing was saved. Export the passwords again and retry.', true);
+    return;
+  }
+
+  const conflicts = [...groupBy(kept, r => rowKey(r.data, ['url', 'username'])).values()]
+    .filter(g => new Set(g.map(r => r.data.password)).size > 1);
+  const tableRows = conflicts.flatMap(g => g.map((r, i) => ({ first: i === 0,
+    cells: [getSite(r.data.url), r.data.username, r.data.password, r.source] })));
+  const save = () => download(DEDUPED_NAME, text);
+  showResults(['Site', 'Username', 'Password', 'Found in'], tableRows, 'Save clean list again', save);
+  save();
+  showStatus('Rows read: ' + rows.length + '\nDuplicates removed: ' + (rows.length - kept.length) + '\nRows kept: ' + kept.length +
+    '\nClean list: ' + DEDUPED_NAME + ' (in your browser\u2019s download folder)\n' +
+    (conflicts.length
+      ? 'RESULT: [WARN] ' + plural(conflicts.length, 'account') + ' saved with different passwords. All were kept. Check below which one is current.'
+      : 'RESULT: [PASS] Use the clean list.'));
+}
+
+// Read each compromised line as a whole password and as username:password
+function readBreached() {
+  return byId('breached').value.split(/\r?\n/).filter(line => line.trim()).map(line => {
+    const options = new Set([line, line.trim()]);
+    const pair = line.trim().match(/^[^:]+:(.+)$/);
+    if (pair) { options.add(pair[1]); options.add(pair[1].trim()); }
+    return [...options];
+  });
+}
+
+// Option 2: list every account whose password is reused or compromised
+function findPasswordsToChange() {
+  clearResults();
+  const breached = readBreached();
+  const breachedSet = new Set(breached.flat());
+  const found = [];
+
+  for (const [password, entries] of groupBy(rows.filter(r => r.data.password !== ''), r => r.data.password)) {
+    // Fold duplicate rows, and blank usernames where the site has a named one
+    let accounts = [...groupBy(entries, r => rowKey(r.data, ['url', 'username'])).values()].map(g => ({
+      site: getSite(g[0].data.url), username: g[0].data.username, sources: [...new Set(g.map(r => r.source))].join(', ') }));
+    const namedSites = new Set(accounts.filter(a => a.username.trim()).map(a => a.site));
+    accounts = accounts.filter(a => a.username.trim() || !namedSites.has(a.site));
+
+    const compromised = breachedSet.has(password);
+    const reused = accounts.length >= REUSE_THRESHOLD;
+    if (compromised || reused) found.push({ password, accounts, compromised, reused });
+  }
+
+  // Put compromised passwords first, then the most reused
+  found.sort((a, b) => b.compromised - a.compromised || b.accounts.length - a.accounts.length);
+  const tableRows = found.flatMap((g, n) => {
+    const reason = [g.compromised && 'Compromised', g.reused && 'Reused on ' + g.accounts.length + ' accounts'].filter(Boolean).join(', ');
+    return g.accounts.map((a, i) => ({ first: i === 0, cells: [n + 1, reason, a.site, a.username, g.password, a.sources] }));
+  });
+
+  const passwords = new Set(rows.map(r => r.data.password));
+  const matched = breached.filter(options => options.some(o => passwords.has(o))).length;
+  const summary = 'Rows checked: ' + rows.length +
+    '\nCompromised entries found in use: ' + (breached.length ? matched + ' of ' + breached.length : 'none entered') +
+    '\nCompromised passwords: ' + found.filter(g => g.compromised).length +
+    '\nReused passwords: ' + found.filter(g => g.reused).length +
+    '\nAccounts to change: ' + tableRows.length + '\n';
+  if (!found.length) {
+    showStatus(summary + 'RESULT: [PASS] No reused or compromised passwords found.');
+    return;
+  }
+
+  // Leave passwords out of the report and stop Excel running cells as formulas
+  const head = ['Group', 'Reason', 'Site', 'Username', 'Password', 'Found in'];
+  const safe = v => /^[=+\-@\t\r]/.test(String(v)) ? "'" + v : v;
+  const report = [head, ...tableRows.map(r => r.cells)].map(r => r.filter((_, i) => i !== 4).map(safe));
+  showResults(head, tableRows, 'Save list (without passwords)', () => download(REPORT_NAME, '\ufeff' + toCsv(report)));
+  showStatus(summary + 'RESULT: [WARN] Change the passwords below. Accounts in the same group share one password.');
+}
+
+// Load the selected exports, or stop on the first file that is not valid
+byId('files').addEventListener('change', async () => {
+  clearResults();
+  rows = []; columns = [];
+  byId('dedupe').disabled = byId('audit').disabled = true;
+  byId('loaded').textContent = '';
+  const newRows = [], newColumns = new Map(), files = [...byId('files').files];
+  for (const file of files) {
+    try {
+      const result = await loadFile(file);
+      result.header.forEach((h, i) => newColumns.has(h) || newColumns.set(h, result.titles[i]));
+      result.rows.forEach(r => newRows.push(r));
+    } catch (error) {
+      showStatus('RESULT: [FAIL] ' + file.name + ' ' + error.message, true);
+      return;
+    }
+  }
+  if (!files.length) return;
+  if (!newRows.length) { showStatus('RESULT: [FAIL] No passwords found in the selected files. Choose another export.', true); return; }
+  rows = newRows; columns = [...newColumns.keys()]; columnTitles = [...newColumns.values()];
+  byId('loaded').textContent = plural(rows.length, 'row') + ' loaded from ' + plural(files.length, 'file') + '.';
+  byId('dedupe').disabled = byId('audit').disabled = false;
+});
+
+byId('dedupe').addEventListener('click', removeDuplicates);
+byId('audit').addEventListener('click', findPasswordsToChange);
+byId('save').addEventListener('click', () => saveAction && saveAction());
+byId('show').addEventListener('change', drawTable);
+</script>
+</body>
+</html>
