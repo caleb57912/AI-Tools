@@ -24,7 +24,8 @@ Drag series from the left into any view.
 |---|---|
 | Scroll | Mouse wheel, or **↑ ↓** |
 | Choose a tool | **S** scroll, **W** window, **Z** zoom, **P** pan, **M** magnify, **X** locate |
-| Measure | **L** length, **A** angle, **B** Cobb, **E** ellipse, **O** rectangle, **V** point, **N** arrow, **T** text |
+| Measure a distance | Click **Measurement** or press **L**, then click and drag. The size shows while you drag |
+| Other marks | **A** angle, **B** Cobb, **E** ellipse, **O** rectangle, **V** point, **N** arrow, **T** text |
 | CT presets | **1** to **9**, and **0** for the scan's own setting |
 | Mark or find a key image | **K** and **J** |
 | Play | **Space** |
@@ -52,7 +53,7 @@ Values show as **SUV** when the file has what's needed. If they show as **BQML**
 
 ### X-rays without a scale
 
-If lengths show in pixels, draw a length over something of known size, such as a marker. Then choose **Measure → Set the scale from the selected length** and type its size in mm. This is only exact for objects at the same depth as the marker.
+If lengths show in pixels, draw a length over something of known size, such as a marker. Then choose **More marks → Set the scale from the selected length** and type its size in mm. This is only exact for objects at the same depth as the marker.
 
 ## 3. Save or print
 

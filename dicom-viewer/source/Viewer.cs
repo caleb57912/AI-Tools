@@ -64,8 +64,9 @@ class ViewerPanel : Panel
         ToolButton(Tool.Magnify, "Magnify", "Hold the mouse button for a magnifying glass (M)"); ToolButton(Tool.Locate, "Locate", "Click a point to find it in the other views (X)");
         bar.Items.Add(new ToolStripSeparator());
 
-        measure = Menu("Measure", "Measure and mark the image. Ctrl+S saves it all");
-        foreach (var t in new[] { Tuple.Create(Tool.Length, "Length\tL"), Tuple.Create(Tool.Angle, "Angle\tA"), Tuple.Create(Tool.Cobb, "Cobb angle\tB"), Tuple.Create(Tool.Ellipse, "Ellipse area and density\tE"), Tuple.Create(Tool.Box, "Rectangle area and density\tO"), Tuple.Create(Tool.Probe, "Value at a point\tV"), Tuple.Create(Tool.Arrow, "Arrow with note\tN"), Tuple.Create(Tool.Text, "Text\tT") })
+        ToolButton(Tool.Length, "Measurement", "Click and drag to measure a distance (L). The size shows while you drag");
+        measure = Menu("More marks", "Angles, areas, values, arrows and text. Ctrl+S saves it all");
+        foreach (var t in new[] { Tuple.Create(Tool.Angle, "Angle\tA"), Tuple.Create(Tool.Cobb, "Cobb angle\tB"), Tuple.Create(Tool.Ellipse, "Ellipse area and density\tE"), Tuple.Create(Tool.Box, "Rectangle area and density\tO"), Tuple.Create(Tool.Probe, "Value at a point\tV"), Tuple.Create(Tool.Arrow, "Arrow with note\tN"), Tuple.Create(Tool.Text, "Text\tT") })
         {
             var parts = t.Item2.Split('\t'); var tool_ = t.Item1;
             var item = new ToolStripMenuItem(parts[0], null, (s, e) => SetTool(tool_)) { ShortcutKeyDisplayString = parts[1], ForeColor = Theme.Ink }; measure.DropDownItems.Add(item); toolItems[tool_] = item;
@@ -117,7 +118,7 @@ class ViewerPanel : Panel
         ThreadPool.QueueUserWorkItem(s => Thumbnails());
     }
 
-    const string HelpText = "MOUSE\nLeft button: the chosen tool\nRight button: brightness and contrast\nMiddle button: move the image\nWheel: next or previous image\nCtrl + wheel: zoom\nDouble-click: enlarge one view, or go back\n\nKEYBOARD\nUp / Down: previous or next image (Page Up / Down: ten at a time)\nHome / End: first or last image\nLeft / Right: previous or next series\n1 to 9: brightness presets, 0: from the file\nSpace: play or stop\nS scroll, W window, Z zoom, P pan, M magnify, X locate\nL length, A angle, B Cobb, E ellipse, O rectangle, V value, N arrow, T text\nDel: delete the selected measurement, Esc: cancel\nI invert, F flip, . and , turn, R reset, H hide text\nK mark key image, J next key image\nCtrl + O: open files, Ctrl + C: copy the view, Ctrl + P: print, F11: full screen\n\nCtrl + S: save measurements and key images. They go in a small file of their own and come back when you open the scans again.\n\nAngles: drag the first line, then click the third point. Cobb: drag the first line, then click both ends of the second line.\n\nLinked scrolling only follows views that share the same scan position. Otherwise it moves by the same number of images.";
+    const string HelpText = "MOUSE\nLeft button: the chosen tool\nRight button: brightness and contrast\nMiddle button: move the image\nWheel: next or previous image\nCtrl + wheel: zoom\nDouble-click: enlarge one view, or go back\n\nKEYBOARD\nUp / Down: previous or next image (Page Up / Down: ten at a time)\nHome / End: first or last image\nLeft / Right: previous or next series\n1 to 9: brightness presets, 0: from the file\nSpace: play or stop\nS scroll, W window, Z zoom, P pan, M magnify, X locate\nL measurement (click and drag), A angle, B Cobb, E ellipse, O rectangle, V value, N arrow, T text\nDel: delete the selected measurement, Esc: cancel\nI invert, F flip, . and , turn, R reset, H hide text\nK mark key image, J next key image\nCtrl + O: open files, Ctrl + C: copy the view, Ctrl + P: print, F11: full screen\n\nCtrl + S: save measurements and key images. They go in a small file of their own and come back when you open the scans again.\n\nAngles: drag the first line, then click the third point. Cobb: drag the first line, then click both ends of the second line.\n\nLinked scrolling only follows views that share the same scan position. Otherwise it moves by the same number of images.";
 
     // ---- Toolbar ----
 
@@ -132,7 +133,7 @@ class ViewerPanel : Panel
     {
         tool = t;
         foreach (var p in toolItems) { var b = p.Value as ToolStripButton; if (b != null) b.Checked = p.Key == t; else ((ToolStripMenuItem)p.Value).Checked = p.Key == t; }
-        measure.Text = t >= Tool.Length ? "Measure: " + ((ToolStripMenuItem)toolItems[t]).Text.Split(' ')[0] : "Measure";
+        measure.Text = t > Tool.Length ? "Mark: " + ((ToolStripMenuItem)toolItems[t]).Text.Split(' ')[0] : "More marks";
         Apply();
     }
 

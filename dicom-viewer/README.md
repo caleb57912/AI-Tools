@@ -30,7 +30,7 @@ Scans arrive on a CD or as a folder of files that Windows can't show. Drop them 
 | 📂 **Easy opening** | Files, whole folders, CDs, USB drives and zip files. Drag them in, or use **Open** |
 | 🗜️ **Compressed scans** | Opens JPEG, lossless JPEG, JPEG-LS, JPEG 2000 and RLE images |
 | 🩻 **A full viewer** | Scroll, window, zoom, pan, magnify, CT presets, up to nine views, cine, rotate and flip |
-| 📏 **Measurements** | Length, angle, Cobb angle, areas with average and spread, single points, arrows and text |
+| 📏 **Measurements** | Click and drag to see a distance live. Also angle, Cobb angle, areas with average and spread, single points, arrows and text |
 | 💾 **Saved measurements** | Press **Ctrl+S** to keep measurements and key images in a small separate file. They come back when you open the scans again, and the app warns you before unsaved ones are lost |
 | 🧭 **Three planes** | Rebuilds axial, coronal and sagittal views, with MIP, MinIP and average slabs. Click a spot to find it in every view |
 | 🕘 **Comparison** | Opens an older study beside the new one and scrolls them together by position |
