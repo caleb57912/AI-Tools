@@ -10,26 +10,28 @@ using System.Text;
 using System.Threading;
 using System.Windows.Forms;
 
-// Usage: Tests.exe <new work folder> [vault | images | damaged | windows] [visible]
+// Usage: Tests.exe <new work folder> [vault | security | images | damaged | windows] [visible]
 // Windows are tested on a separate invisible desktop, so nothing appears on the screen, unless "visible" is given.
 static partial class Tests
 {
     static int passed, failed; static string work;
-    static void Ok(string name, bool good, string more = "") { if (good) passed++; else failed++; Console.WriteLine((good ? "PASS  " : "FAIL  ") + name + (good || more == "" ? "" : "   -> " + more)); }
+    static void Ok(string name, bool good, string more = "") { lock (work) { if (good) passed++; else failed++; } Console.WriteLine((good ? "PASS  " : "FAIL  ") + name + (good || more == "" ? "" : "   -> " + more)); }
     static void Near(string name, double got, double want, double off) { Ok(name + " (" + got.ToString("0.###") + ", expected " + want.ToString("0.###") + ")", Math.Abs(got - want) <= off); }
     static bool Throws<T>(Action a) where T : Exception { try { a(); return false; } catch (T) { return true; } catch (Exception e) { Console.WriteLine("      threw " + e.GetType().Name + ": " + e.Message); return false; } }
     static void Part(string name, Action a) { Console.WriteLine("\n== " + name); try { a(); } catch (Exception e) { failed++; Console.WriteLine("FAIL  " + name + " stopped: " + e); } }
     static byte[] Hex(string s) { return Enumerable.Range(0, s.Length / 2).Select(i => Convert.ToByte(s.Substring(i * 2, 2), 16)).ToArray(); }
-    const string Pass = "correct horse battery staple 42";
+    const string Pass = "correct horse battery staple 42", Who = "Dr Test One";
 
     static int Main(string[] args)
     {
         work = Path.GetFullPath(args.Length > 0 ? args[0] : "test-output"); if (Directory.Exists(work)) { Console.WriteLine("Choose a folder that doesn't exist yet: " + work); return 2; }
+        Outside.On = false; Outside.Source = "DICOM Vault Tests";   // the event log is only used by its own test
         if (args.Contains("ui")) { Directory.CreateDirectory(work); var t = new Thread(() => Part("Windows", Ui)); t.SetApartmentState(ApartmentState.STA); t.Start(); t.Join(); Console.WriteLine(passed + " passed, " + failed + " failed"); Console.Out.Flush(); Environment.Exit(failed); }
         Directory.CreateDirectory(work); Console.WriteLine(Environment.MachineName + "  " + Environment.OSVersion + "  " + Theme.AppName + " " + Theme.Version);
         // Groups don't depend on each other, so they can run at the same time in different folders
         string only = args.Length > 1 && args[1] != "visible" ? args[1] : "all"; Func<string, bool> run = g => only == "all" || only == g;
         if (run("vault")) { Part("Encryption", Encryption); Part("Vault", VaultTests); Part("Tampering", Tampering); }
+        if (run("security")) SecurityTests();
         if (run("images")) { Part("DICOM reading", Reading); Part("Compressed images", Codecs); Part("Picture and measurements", Pictures); Part("MPR", MprTests); Part("Anonymizing", Anonymous); Part("Import", Importing); }
         if (run("damaged")) Part("Damaged files", Fuzz);
         if (run("windows")) { Console.Out.Flush(); int bad = RunWindows(args.Contains("visible")); if (bad != 0) failed += Math.Max(1, bad); }
@@ -53,30 +55,30 @@ static partial class Tests
     static void VaultTests()
     {
         string dir = Path.Combine(work, "vault1"), key; var data = Samples.Ct(20, Samples.Explicit); var rnd = new Random(5);
-        using (var v = Vault.Create(dir, Pass, out key))
+        using (var v = Vault.Create(dir, Who, Pass, out key))
         {
             foreach (int size in new[] { 0, 1, (1 << 20) - 1, 1 << 20, (1 << 20) + 1, 3 << 20, 5000000 }) { var b = new byte[size]; rnd.NextBytes(b); var i = AddBytes(v, "f" + size, b); Ok("Stores and returns " + size + " bytes exactly", v.Read(i).SequenceEqual(b) && i.Size == size); }
             Importer.Dicom(v, new[] { Save("one.dcm", data) }, s => { }, () => false); v.Set("note:x", "FINDING-IN-NOTES"); v.Audit("AUDIT-SECRET");
-            Ok("A second copy of the app can't open it at the same time", Throws<IOException>(() => Vault.Open(dir, Pass, false)));
+            Ok("A second copy of the app can't open it at the same time", Throws<IOException>(() => Vault.Open(dir, Who, Pass)));
         }
         var needles = new[] { "TESTPATIENT", "MRN-778899", "SECRET HOSPITAL", "DICM", "one.dcm", "FINDING-IN-NOTES", "AUDIT-SECRET", Pass, "1.2.826.0.1.3680043", Crypto.CleanRecoveryKey(key) }; var found = new List<string>();
         foreach (var f in Directory.GetFiles(dir, "*", SearchOption.AllDirectories)) { var raw = File.ReadAllBytes(f); string a = Encoding.GetEncoding(28591).GetString(raw), u = Encoding.Unicode.GetString(raw); foreach (var n in needles) if (a.Contains(n) || u.Contains(n) || f.Contains(n)) found.Add(n + " in " + Path.GetFileName(f)); }
         Ok("No patient details, notes, names or passwords readable anywhere in the vault folder", found.Count == 0, string.Join(", ", found.ToArray()));
         double worst = Directory.GetFiles(dir, "*.bin", SearchOption.AllDirectories).Where(f => new FileInfo(f).Length > 100000).Min(f => Entropy(File.ReadAllBytes(f))); Ok("Stored files look like random noise (" + worst.ToString("0.000") + " of 8 bits)", worst > 7.99);
         var acl = Directory.GetAccessControl(dir).GetAccessRules(true, true, typeof(System.Security.Principal.SecurityIdentifier)).Cast<System.Security.AccessControl.FileSystemAccessRule>().Select(a => a.IdentityReference.Value).Distinct().ToList(); Ok("Folder is open to this account, admins and the system only", acl.Count <= 3 && !acl.Contains("S-1-1-0") && !acl.Contains("S-1-5-32-545"), string.Join(",", acl.ToArray()));
-        Ok("Wrong password refused", Throws<TamperedException>(() => Vault.Open(dir, Pass + "x", false))); var clock = System.Diagnostics.Stopwatch.StartNew(); using (var v = Vault.Open(dir, Pass, false)) { Ok("Each password guess costs time (" + clock.ElapsedMilliseconds + " ms)", clock.ElapsedMilliseconds > 80); Ok("Reopens with everything", v.Items.Count == 8 && v.Get("note:x") == "FINDING-IN-NOTES" && v.Warning == ""); Ok("Check finds no problems", v.Verify(null).Count == 0); }
-        using (var v = Vault.Open(dir, key.ToLowerInvariant(), true)) { Ok("Recovery key opens it", v.Items.Count == 8); v.ChangePassword("a different long phrase 7"); }
-        Ok("Old password stops working", Throws<TamperedException>(() => Vault.Open(dir, Pass, false)));
+        Ok("Wrong password refused", Throws<TamperedException>(() => Vault.Open(dir, Who, Pass + "x"))); var clock = System.Diagnostics.Stopwatch.StartNew(); using (var v = Vault.Open(dir, Who, Pass)) { Ok("Each password guess costs time (" + clock.ElapsedMilliseconds + " ms)", clock.ElapsedMilliseconds > 80); Ok("Reopens with everything", v.Items.Count == 8 && v.Get("note:x") == "FINDING-IN-NOTES" && v.Warning == ""); Ok("Check finds no problems", v.Verify(null).Count == 0); }
+        string key1; using (var v = Vault.Recover(dir, key.ToLowerInvariant(), Who, "a different long phrase 7", out key1)) Ok("Recovery key opens it", v.Items.Count == 8 && key1 != key);
+        Ok("Old password stops working", Throws<TamperedException>(() => Vault.Open(dir, Who, Pass)));
         string key2, copy = Path.Combine(work, "backup");
-        using (var v = Vault.Open(dir, "a different long phrase 7", false))
+        using (var v = Vault.Open(dir, Who, "a different long phrase 7"))
         {
             key2 = v.ReplaceRecoveryKey(); Ok("Backup copies all files", v.Backup(copy, null) == 8); var gone = v.Items.First(i => i.Name == "f5000000"); string path = Path.Combine(dir, "files", gone.Id + ".bin"); AddBytes(v, "new", new byte[10]); v.Save(); Ok("Second backup copies only the new file", v.Backup(copy, null) == 1);
             v.Delete(new[] { gone }); Ok("Delete removes the file", !File.Exists(path) && v.Items.Count == 8); int seen = 0; Ok("Backup and check can be stopped", Throws<OperationCanceledException>(() => v.Backup(copy, (i, all) => Busy.Check(() => ++seen > 2))) && Throws<OperationCanceledException>(() => v.Verify((i, all) => Busy.Check(() => true)))); Ok("A stopped backup finishes next time", v.Backup(copy, null) >= 0 && v.Verify(null).Count == 0); Ok("What was deleted is gone from the next backup", !File.Exists(Path.Combine(copy, "files", gone.Id + ".bin"))); Ok("Backup can't go inside the vault", Throws<IOException>(() => v.Backup(Path.Combine(dir, "x"), null)));
-            Ok("Activity log records what happened", v.AuditEntries().Any(e => e.Contains("Backup made")) && v.AuditEntries().Any(e => e.Contains("recovery key")));
+            Ok("Activity log records what happened", v.AuditEntries().Any(e => e.Contains("Backup finished")) && v.AuditEntries().Any(e => e.Contains("Recovery key replaced")));
         }
-        Ok("Old recovery key stops working", Throws<TamperedException>(() => Vault.Open(dir, key, true))); using (var v = Vault.Open(copy, key2, true)) Ok("Backup opens and is complete", v.Items.Count == 8 && v.Verify(null).Count == 0 && v.Warning == "", v.Warning);
-        string other; using (var v = Vault.Create(Path.Combine(work, "vault2"), Pass, out other)) Ok("Won't back up over a different vault", Throws<IOException>(() => v.Backup(copy, null)));
-        var locked = Vault.Open(dir, key2, true); var item = locked.Items[0]; locked.Dispose(); Ok("Nothing can be read after locking", Throws<ObjectDisposedException>(() => locked.Read(item)) && locked.Items.Count == 0);
+        Ok("Old recovery key stops working", Throws<TamperedException>(() => Vault.Recover(dir, key1, Who, Pass, out key))); using (var v = Vault.Recover(copy, key2, Who, Pass, out key)) Ok("Backup opens and is complete", v.Items.Count == 8 && v.Verify(null).Count == 0 && v.Warning == "", v.Warning);
+        string other; using (var v = Vault.Create(Path.Combine(work, "vault2"), Who, Pass, out other)) Ok("Won't back up over a different vault", Throws<IOException>(() => v.Backup(copy, null)));
+        var locked = Vault.Open(dir, Who, "a different long phrase 7"); var item = locked.Items[0]; locked.Dispose(); Ok("Nothing can be read after locking", Throws<ObjectDisposedException>(() => locked.Read(item)) && locked.Items.Count == 0);
     }
 
     static double Entropy(byte[] b) { var c = new int[256]; foreach (var x in b) c[x]++; return -c.Where(n => n > 0).Sum(n => (double)n / b.Length * Math.Log((double)n / b.Length, 2)); }
@@ -85,9 +87,9 @@ static partial class Tests
     static void Tampering()
     {
         string dir = Path.Combine(work, "vault3"), key; Item a, b; var big = new byte[(3 << 20) + 500]; new Random(1).NextBytes(big);
-        using (var v = Vault.Create(dir, Pass, out key)) { a = AddBytes(v, "a", big); b = AddBytes(v, "b", big); v.Save(); }
+        using (var v = Vault.Create(dir, Who, Pass, out key)) { a = AddBytes(v, "a", big); b = AddBytes(v, "b", big); v.Save(); }
         string fa = Path.Combine(dir, "files", a.Id + ".bin"), fb = Path.Combine(dir, "files", b.Id + ".bin"); var good = File.ReadAllBytes(fa); int missed = 0, tries = 0;
-        using (var v = Vault.Open(dir, Pass, false))
+        using (var v = Vault.Open(dir, Who, Pass))
         {
             var spots = new[] { 0, 3, 4, 15, 16, 40, 63, 64, 1000, 64 + (1 << 20), 64 + (1 << 20) + 15, 64 + (1 << 20) + 16, good.Length - 17, good.Length - 1 };
             foreach (int s in spots) { var bad = (byte[])good.Clone(); bad[s] ^= 1; File.WriteAllBytes(fa, bad); tries++; try { v.Read(v.Items[0]); missed++; } catch (TamperedException) { } } Ok("Catches a single changed bit at " + tries + " places", missed == 0, missed + " missed");
@@ -96,15 +98,14 @@ static partial class Tests
             refuse(good.Take(64).Concat(good.Skip(64 + chunk).Take(chunk)).Concat(good.Skip(64).Take(chunk)).Concat(good.Skip(64 + chunk * 2)).ToArray(), "Catches swapped blocks"); refuse(File.ReadAllBytes(fb), "Catches one file swapped for another");
             Ok("The check names the damaged file", v.Verify(null).Count == 1); File.WriteAllBytes(fa, good); Ok("The good file still opens", v.Read(v.Items[0]).SequenceEqual(big));
         }
-        var index = File.ReadAllBytes(Path.Combine(dir, "index.dat")); var broken = (byte[])index.Clone(); broken[broken.Length / 2] ^= 4; File.WriteAllBytes(Path.Combine(dir, "index.dat"), broken); using (var v = Vault.Open(dir, Pass, false)) { Ok("A damaged index falls back to the last copy and says so", v.Warning.Contains("index was damaged")); Ok("No stored file is lost when that happens", v.Items.Count == 2 && v.Verify(null).Count == 0, v.Items.Count + " " + v.Warning); }
-        Save("one2.dcm", Samples.Ct(3, Samples.Explicit)); using (var v = Vault.Open(dir, Pass, false)) { Importer.Dicom(v, new[] { Path.Combine(work, "one2.dcm") }, s => { }, () => false); v.Set("note:y", "text"); }
-        foreach (var n in new[] { "index.dat", "index.dat.bak" }) File.WriteAllBytes(Path.Combine(dir, n), new byte[500]); using (var v = Vault.Open(dir, Pass, false)) Ok("With both index copies ruined, the list is rebuilt from the files", v.Items.Count == 3 && v.Items.Any(i => i.Patient == "TESTPATIENT, ALEX" && i.SopUid.EndsWith(".4")) && v.Warning.Contains("Both copies"), v.Items.Count + " " + v.Warning);
-        using (var v = Vault.Open(dir, Pass, false)) { Ok("After that it opens normally", v.Warning == "" && v.Items.Count == 3, v.Warning); var x = v.Items.First(i => i.IsDicom); v.Items.Remove(x); v.Set("deleting", x.Id); } using (var v = Vault.Open(dir, Pass, false)) Ok("An interrupted delete is finished, not undone", v.Items.Count == 2 && Directory.GetFiles(Path.Combine(dir, "files")).Length == 2 && v.Warning == "", v.Warning);
-        string log = Path.Combine(dir, "audit.dat"); using (var v = Vault.Open(dir, Pass, false)) { v.Audit("extra"); v.Save(); } var full = File.ReadAllBytes(log); File.WriteAllBytes(log, full.Take(full.Length - 30).ToArray());
-        using (var v = Vault.Open(dir, Pass, false)) { Ok("A shortened activity log is noticed", v.Warning.Contains("activity log")); v.Save(); } File.Delete(log); using (var v = Vault.Open(dir, Pass, false)) Ok("A deleted activity log is noticed", v.Warning.Contains("activity log"));
-        var keys = File.ReadAllBytes(Path.Combine(dir, "vault.key")); var weak = (byte[])keys.Clone(); BitConverter.GetBytes(1).CopyTo(weak, 9); File.WriteAllBytes(Path.Combine(dir, "vault.key"), weak); Ok("Refuses a weakened key file", Throws<TamperedException>(() => Vault.Open(dir, Pass, false)));
-        weak = (byte[])keys.Clone(); BitConverter.GetBytes(int.MaxValue).CopyTo(weak, 9); File.WriteAllBytes(Path.Combine(dir, "vault.key"), weak); Ok("Refuses a key file that would hang the app", Throws<TamperedException>(() => Vault.Open(dir, Pass, false))); File.WriteAllBytes(Path.Combine(dir, "vault.key"), keys);
-        using (var v = Vault.Open(dir, Pass, false)) { v.Items[0].Id = "..\\..\\evil"; Ok("A stored ID can't point outside the vault", Throws<TamperedException>(() => v.Read(v.Items[0]))); }
+        var index = File.ReadAllBytes(Path.Combine(dir, "index.dat")); var broken = (byte[])index.Clone(); broken[broken.Length / 2] ^= 4; File.WriteAllBytes(Path.Combine(dir, "index.dat"), broken); using (var v = Vault.Open(dir, Who, Pass)) { Ok("A damaged index falls back to the last copy and says so", v.Warning.Contains("index was damaged")); Ok("No stored file is lost when that happens", v.Items.Count == 2 && v.Verify(null).Count == 0, v.Items.Count + " " + v.Warning); }
+        Save("one2.dcm", Samples.Ct(3, Samples.Explicit)); using (var v = Vault.Open(dir, Who, Pass)) { Importer.Dicom(v, new[] { Path.Combine(work, "one2.dcm") }, s => { }, () => false); v.Set("note:y", "text"); }
+        foreach (var n in new[] { "index.dat", "index.dat.bak" }) File.WriteAllBytes(Path.Combine(dir, n), new byte[500]); using (var v = Vault.Open(dir, Who, Pass)) Ok("With both index copies ruined, the list is rebuilt from the files", v.Items.Count == 3 && v.Items.Any(i => i.Patient == "TESTPATIENT, ALEX" && i.SopUid.EndsWith(".4")) && v.Warning.Contains("Both copies"), v.Items.Count + " " + v.Warning);
+        using (var v = Vault.Open(dir, Who, Pass)) { Ok("After that it opens normally", v.Warning == "" && v.Items.Count == 3, v.Warning); var x = v.Items.First(i => i.IsDicom); v.Items.Remove(x); v.Set("deleting", x.Id); } using (var v = Vault.Open(dir, Who, Pass)) Ok("An interrupted delete is finished, not undone", v.Items.Count == 2 && Directory.GetFiles(Path.Combine(dir, "files")).Length == 2 && v.Warning == "", v.Warning);
+        string log = Path.Combine(dir, "audit.dat"); using (var v = Vault.Open(dir, Who, Pass)) { v.Audit("extra"); v.Save(); } var full = File.ReadAllBytes(log); File.WriteAllBytes(log, full.Take(full.Length - 30).ToArray());
+        using (var v = Vault.Open(dir, Who, Pass)) { Ok("A shortened activity log is noticed", v.Warning.Contains("activity log")); v.Save(); } File.Delete(log); using (var v = Vault.Open(dir, Who, Pass)) Ok("A deleted activity log is noticed", v.Warning.Contains("activity log"));
+        var keys = File.ReadAllBytes(Path.Combine(dir, "vault.key")); foreach (var rounds in new[] { 1, int.MaxValue }) { var weak = KeyFile.Load(dir); weak.Slots[0].Iterations = rounds; weak.Write(dir); Ok(rounds == 1 ? "Refuses a weakened key file" : "Refuses a key file that would hang the app", Throws<TamperedException>(() => Vault.Open(dir, Who, Pass))); File.WriteAllBytes(Path.Combine(dir, "vault.key"), keys); }
+        using (var v = Vault.Open(dir, Who, Pass)) { v.Items[0].Id = "..\\..\\evil"; Ok("A stored ID can't point outside the vault", Throws<TamperedException>(() => v.Read(v.Items[0]))); }
     }
 
     static Frame One(byte[] file) { return FrameReader.Read(DicomFile.Read(file), null)[0]; }
@@ -205,7 +206,7 @@ static partial class Tests
     {
         string dir = Path.Combine(work, "incoming"); for (int k = 0; k < 5; k++) Save("incoming\\sub\\IM" + k, Samples.Ct(k, Samples.Explicit)); Save("incoming\\readme.txt", new byte[] { 65 }); Save("incoming\\cut.dcm", Samples.Ct(9, Samples.Explicit).Take(3000).ToArray());
         string zip = Path.Combine(work, "incoming\\more.zip"); using (var z = new System.IO.Compression.ZipArchive(File.Create(zip), System.IO.Compression.ZipArchiveMode.Create)) using (var s = z.CreateEntry("a/b.dcm").Open()) { var b = Samples.Ct(7, Samples.Ls); s.Write(b, 0, b.Length); }
-        string key; using (var v = Vault.Create(Path.Combine(work, "vault4"), Pass, out key))
+        string key; using (var v = Vault.Create(Path.Combine(work, "vault4"), Who, Pass, out key))
         {
             var r = Importer.Dicom(v, new[] { dir }, s => { }, () => false); Ok("Imports a folder with subfolders and a zip", r.Added == 6, r.Summary()); Ok("Reports the damaged file and the text file", r.Problems.Count == 1 && r.Problems[0].Contains("cut.dcm") && r.Skipped.Count == 1); r = Importer.Dicom(v, new[] { dir }, s => { }, () => false); Ok("The same files aren't stored twice", r.Added == 0 && r.Already == 6);
             var changed = Samples.Ct(2, Samples.Explicit); changed[changed.Length - 5] ^= 1; r = Importer.Dicom(v, new[] { Save("changed.dcm", changed) }, s => { }, () => false); Ok("A different version of a stored image is reported, not mixed in", r.Added == 0 && r.Problems.Count == 1); Ok("Originals are left alone", File.Exists(Path.Combine(dir, "sub\\IM0")));

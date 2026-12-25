@@ -82,7 +82,7 @@ static partial class Tests
             PostMessage(MainWindow, 0x10, IntPtr.Zero, IntPtr.Zero); bool closed = p.WaitForExit(8000); if (!closed) p.Kill(); Ok("It closes normally", closed && p.ExitCode == 0);
         }
         form = new MainForm(dir); form.Show(); Pump(300); var gate = (LockPanel)form.Page; Shoot("create");
-        gate.First.Text = "short"; gate.Second.Text = "short"; gate.Go(); Ok("A short password is refused", form.Vault == null); gate.First.Text = Pass; gate.Second.Text = Pass + "!"; gate.Go(); Ok("Two different passwords are refused", form.Vault == null);
+        gate.NameBox.Text = Who; gate.First.Text = "short"; gate.Second.Text = "short"; gate.Go(); Ok("A short password is refused", form.Vault == null); gate.First.Text = Pass; gate.Second.Text = Pass + "!"; gate.Go(); Ok("Two different passwords are refused", form.Vault == null);
         gate.Second.Text = Pass; string recovery = ""; During(() => gate.Go(), f => { var box = All(f).OfType<TextBox>().FirstOrDefault(); if (box == null) return false; recovery = box.Text; Shoot("recovery-key", f); var ok = All(f).OfType<Button>().First(); bool blocked = !ok.Enabled; All(f).OfType<CheckBox>().First().Checked = true; Ok("Recovery key must be confirmed first", blocked && ok.Enabled); ok.PerformClick(); return true; });
         Ok("The vault opens after it is made", form.Vault != null && form.Page is LibraryPanel);
 
@@ -117,6 +117,6 @@ static partial class Tests
         During(() => Busy.Run(form, "Slow work", (say, stop) => { form.BeginInvoke((Action)(() => form.Lock("Locked along with Windows."))); while (!stop()) Thread.Sleep(10); Thread.Sleep(200); form.Vault.Save(); })); Ok("A lock during an import waits for the current file", form.Vault != null); Ok("Then it locks", Until(() => form.Vault == null, 4000)); gate = (LockPanel)form.Page; gate.First.Text = Pass; gate.Go(); lib = (LibraryPanel)form.Page;
         // Lock while a dialog is open
         During(() => Click(lib, "Vault settings"), f => { form.Lock("Locked for the test."); return true; }); Ok("Locking closes open dialogs", form.Vault == null && Application.OpenForms.Count == 1, Application.OpenForms.Count.ToString()); for (int i = 0; i < 5; i++) { gate = (LockPanel)form.Page; gate.First.Text = "nope nope nope"; gate.Go(); } gate.First.Text = Pass; gate.Go(); Ok("Five wrong tries bring a waiting time", form.Vault == null); Shoot("waiting"); Pump(5500); gate.First.Text = Pass; gate.Go(); Ok("The right password works after the wait", form.Vault != null);
-        form.Close(); Pump(100); using (var v = Vault.Open(dir, recovery, true)) Ok("After closing: everything is intact", v.Verify(null).Count == 0 && v.Items.Count == 95 && v.Warning == "", v.Warning);
+        PeopleUi(dir); form.Close(); Pump(100); string next; using (var v = Vault.Recover(dir, recovery, Who, Pass + " again", out next)) Ok("After closing: everything is intact", v.Verify(null).Count == 0 && v.Items.Count == 95 && v.Warning == "", v.Warning);
     }
 }

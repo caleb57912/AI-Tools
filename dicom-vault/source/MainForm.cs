@@ -8,58 +8,97 @@ using System.Security.Cryptography;
 using System.Windows.Forms;
 using Microsoft.Win32;
 
-// First screen: make a vault or unlock one
+// First screen: make a vault, sign in, or get back in with the recovery key
 class LockPanel : Panel
 {
-    readonly Action<Vault> opened; readonly FlowLayoutPanel card = Theme.Flow(true); public string Folder; int wrong; DateTime waitUntil = DateTime.MinValue; bool recovery, creating;
-    public TextBox First, Second; Label message;
+    enum Mode { Create, SignIn, Upgrade, Recover, ChooseOwn }
+    readonly Action<Vault> opened; readonly FlowLayoutPanel card = Theme.Flow(true); public string Folder; int wrong; DateTime waitUntil = DateTime.MinValue; Mode mode; string temporary = "", typedName = "";
+    public TextBox NameBox, Key, First, Second; Label message; static string lastName = "";
+    public string Message { get { return message.Text; } }
 
     public LockPanel(string folder, Action<Vault> opened, string note)
     {
-        this.opened = opened; Folder = folder; creating = !Vault.Exists(folder); Dock = DockStyle.Fill; BackColor = Theme.Back; Font = Theme.Text; card.BackColor = Theme.Panel; card.Padding = new Padding(Theme.S(28)); Controls.Add(card);
-        card.SizeChanged += (s, e) => Place(); Resize += (s, e) => Place(); Build(note);
+        this.opened = opened; Folder = folder; Dock = DockStyle.Fill; BackColor = Theme.Back; Font = Theme.Text; card.BackColor = Theme.Panel; card.Padding = new Padding(Theme.S(28)); Controls.Add(card);
+        card.SizeChanged += (s, e) => Place(); Resize += (s, e) => Place(); Start(note);
     }
 
     void Place() { card.Location = new Point(Math.Max(0, (Width - card.Width) / 2), Math.Max(0, (Height - card.Height) / 2)); }
+    void Start(string note) { temporary = ""; Show(!Vault.Exists(Folder) ? Mode.Create : Vault.NeedsUpgrade(Folder) ? Mode.Upgrade : Mode.SignIn, note); }
+    void Show(Mode m, string note) { mode = m; Build(note); }
+
+    // The last person who signed in, or the only one there is
+    string LikelyName()
+    {
+        if (mode == Mode.Create || mode == Mode.Upgrade) return "";
+        try { var names = KeyFile.Load(Folder).Slots.Where(s => !s.Recovery).Select(s => s.Name).ToList(); return names.Count == 1 ? names[0] : mode == Mode.SignIn && names.Contains(lastName) ? lastName : ""; } catch (Exception e) { if (!(e is IOException || e is TamperedException || e is UnauthorizedAccessException)) throw; return ""; }
+    }
+
+    TextBox Ask(string label, bool secret, int w) { card.Controls.Add(Theme.Label(label, Theme.Text, Theme.Ink, w)); var b = Theme.Box(secret, w); b.AccessibleName = label; card.Controls.Add(b); return b; }
 
     void Build(string note)
     {
         card.SuspendLayout(); while (card.Controls.Count > 0) card.Controls[0].Dispose();
-        int w = Theme.S(430); Second = null;
-        card.Controls.Add(Theme.Label(creating ? "Create your vault" : recovery ? "Use your recovery key" : "Unlock your vault", Theme.Title, Theme.Ink, w));
-        if (creating) card.Controls.Add(Theme.Label("Medical images and documents you add are encrypted on this computer. Choose a password you don't use anywhere else. If you lose both the password and the recovery key, nobody can open the vault.", Theme.Text, Theme.Muted, w));
+        int w = Theme.S(430); NameBox = Key = First = Second = null; bool fresh = mode == Mode.Create || mode == Mode.Recover || mode == Mode.ChooseOwn;
+        card.Controls.Add(Theme.Label(mode == Mode.Create ? "Create your vault" : mode == Mode.Recover ? "Use the recovery key" : mode == Mode.ChooseOwn ? "Choose your own password" : mode == Mode.Upgrade ? "Upgrade your vault" : "Sign in", Theme.Title, Theme.Ink, w));
+        string about = mode == Mode.Create ? "Medical images and documents you add are encrypted on this computer. You will be the vault's administrator and can add other people later. If every password and the recovery key are lost, nobody can open the vault."
+            : mode == Mode.Upgrade ? "This vault was made by version 1.0. People now sign in with their own name. Type your name and the password you use now. You will be the administrator and get a new recovery key. Version 1.0 can't open the vault after this."
+            : mode == Mode.Recover ? "The recovery key gives an administrator a new password. It works once, and you get a new one to write down." : mode == Mode.ChooseOwn ? "The password you signed in with was temporary. Choose one that only you know." : "";
+        if (about != "") card.Controls.Add(Theme.Label(about, Theme.Text, Theme.Muted, w));
         card.Controls.Add(Theme.Label("Folder: " + Folder, Theme.Small, Theme.Muted, w));
-        card.Controls.Add(Theme.Label(recovery ? "Recovery key" : creating ? "Password, at least " + Vault.MinPassword + " characters" : "Password", Theme.Text, Theme.Ink, w)); First = Theme.Box(!recovery, w); First.AccessibleName = "Password"; card.Controls.Add(First);
-        if (creating) { card.Controls.Add(Theme.Label("Type it again", Theme.Text, Theme.Ink, w)); Second = Theme.Box(true, w); Second.AccessibleName = "Type it again"; card.Controls.Add(Second); }
+        if (mode != Mode.ChooseOwn) { NameBox = Ask(mode == Mode.Recover ? "Administrator's name" : "Your name", false, w); NameBox.MaxLength = 64; NameBox.Text = LikelyName(); }
+        if (mode == Mode.Recover) Key = Ask("Recovery key", false, w);
+        First = Ask(fresh ? (mode == Mode.Create ? "Password" : "New password") + ", at least " + Vault.MinPassword + " characters" : "Password", true, w);
+        if (fresh) Second = Ask("Type it again", true, w);
         message = Theme.Label(note, Theme.Text, Theme.Warn, w); card.Controls.Add(message);
-        var row = Theme.Flow(false); row.Controls.Add(Theme.Button(creating ? "Create vault" : "Unlock", true, Go));
-        if (!creating) row.Controls.Add(Theme.Button(recovery ? "Use the password" : "Use the recovery key", false, () => { recovery = !recovery; Build(""); })); row.Controls.Add(Theme.Button("Choose another folder", false, Pick)); card.Controls.Add(row);
+        var row = Theme.Flow(false); row.MaximumSize = new Size(w, 0); row.Controls.Add(Theme.Button(mode == Mode.Create ? "Create vault" : mode == Mode.Upgrade ? "Upgrade" : mode == Mode.SignIn ? "Sign in" : "Set password", true, Go));
+        if (mode == Mode.SignIn || mode == Mode.Upgrade) row.Controls.Add(Theme.Button("Use the recovery key", false, () => Show(Mode.Recover, "")));
+        if (mode == Mode.Recover || mode == Mode.ChooseOwn) row.Controls.Add(Theme.Button("Back", false, () => Start("")));
+        else { row.Controls.Add(Theme.Button("Choose another folder", false, Pick)); row.Controls.Add(Theme.Button("Restore a backup", false, Restore)); }
+        card.Controls.Add(row);
         card.Controls.Add(Theme.Label("Not a certified medical device. Do not use it as the only basis for a diagnosis.", Theme.Small, Theme.Muted, w));
-        foreach (var b in new[] { First, Second }) if (b != null) b.KeyDown += (s, e) => { if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; if (s == First && Second != null) Second.Focus(); else Go(); } };
-        card.ResumeLayout(); Place(); if (IsHandleCreated) First.Focus();
+        var boxes = new[] { NameBox, Key, First, Second }.Where(b => b != null).ToList();
+        foreach (var b in boxes) b.KeyDown += (s, e) => { if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; int n = boxes.IndexOf((TextBox)s); if (n + 1 < boxes.Count) boxes[n + 1].Focus(); else Go(); } };
+        card.ResumeLayout(); Place(); if (IsHandleCreated) FocusFirst();
     }
 
-    protected override void OnHandleCreated(EventArgs e) { base.OnHandleCreated(e); BeginInvoke((Action)(() => { if (!IsDisposed) First.Focus(); })); }
+    void FocusFirst() { (NameBox != null && NameBox.Text == "" ? NameBox : Key ?? First).Focus(); }
+    protected override void OnHandleCreated(EventArgs e) { base.OnHandleCreated(e); BeginInvoke((Action)(() => { if (!IsDisposed) FocusFirst(); })); }
 
-    void Pick() { using (var d = new FolderBrowserDialog { Description = "Choose an existing vault, or an empty folder for a new one" }) if (d.ShowDialog(FindForm()) == DialogResult.OK) { Folder = d.SelectedPath; creating = !Vault.Exists(Folder); recovery = false; Build(""); } }
+    void Pick() { using (var d = new FolderBrowserDialog { Description = "Choose an existing vault, or an empty folder for a new one" }) if (d.ShowDialog(FindForm()) == DialogResult.OK) { Folder = d.SelectedPath; Start(""); } }
+
+    void Restore()
+    {
+        string from, to; using (var d = new FolderBrowserDialog { Description = "Step 1 of 2: choose the folder that holds the backup", ShowNewFolderButton = false }) { if (d.ShowDialog(FindForm()) != DialogResult.OK) return; from = d.SelectedPath; }
+        using (var d = new FolderBrowserDialog { Description = "Step 2 of 2: choose an empty folder on this computer for the restored vault" }) { if (d.ShowDialog(FindForm()) != DialogResult.OK) return; to = d.SelectedPath; }
+        RestoreFrom(from, to);
+    }
+
+    public void RestoreFrom(string from, string to)
+    {
+        var error = Busy.Run(FindForm(), "Restoring", (say, stop) => Vault.Restore(from, to, (n, all) => { Busy.Check(stop); say("Copying and comparing " + (n + 1) + " of " + all); }));
+        if (error != null) { message.Text = "The restore did not finish: " + error.Message; return; }
+        Folder = to; Start("The backup was copied and compared. Sign in with the password you used when the backup was made. Every file is then checked.");
+    }
+
+    static bool IsWrong(Exception e) { return e is TamperedException && e.Message == new TamperedException().Message; }
 
     public void Go()
     {
-        string secret = First.Text;
-        if (creating)
-        {
-            string problem = Vault.PasswordProblem(secret); if (problem == "" && Second.Text != secret) problem = "The two passwords are different."; if (problem != "") { message.Text = problem; return; }
-            Vault made = null; string key = null; var error = Busy.Run(FindForm(), "Creating your vault", (say, stop) => made = Vault.Create(Folder, secret, out key));
-            if (error != null) { message.Text = error.Message; return; }
-            First.Text = Second.Text = ""; ShowRecovery(FindForm(), key); opened(made); return;
-        }
-        if (DateTime.UtcNow < waitUntil) { message.Text = "Too many wrong tries. Wait " + Math.Ceiling((waitUntil - DateTime.UtcNow).TotalSeconds) + " seconds."; return; }
+        string name = NameBox == null ? typedName : NameBox.Text, secret = First.Text, key = Key == null ? "" : Key.Text, made = null; Vault v = null; Exception error;
+        if (NameBox != null) { string p = Vault.NameProblem(name); if (p != "") { message.Text = p; NameBox.Focus(); return; } }
+        if (Second != null) { string p = Vault.PasswordProblem(secret); if (p == "" && Second.Text != secret) p = "The two passwords are different."; if (p != "") { message.Text = p; return; } }
+        if (mode != Mode.Create && DateTime.UtcNow < waitUntil) { message.Text = "Too many wrong tries. Wait " + Math.Ceiling((waitUntil - DateTime.UtcNow).TotalSeconds) + " seconds."; return; }
         if (secret == "") return;
-        Vault v = null; var failed = Busy.Run(FindForm(), "Unlocking", (say, stop) => v = Vault.Open(Folder, secret, recovery));
-        First.Text = "";
-        if (failed == null) { opened(v); return; }
-        if (failed is TamperedException) { wrong++; if (wrong >= 5) waitUntil = DateTime.UtcNow.AddSeconds(Math.Min(300, 5 * Math.Pow(2, wrong - 5))); message.Text = recovery ? "That recovery key did not work." : "Wrong password. Check Caps Lock. If you're sure it's right, vault.key or index.dat may be damaged."; }
-        else message.Text = failed.Message;
+        if (mode == Mode.Create) error = Busy.Run(FindForm(), "Creating your vault", (say, stop) => v = Vault.Create(Folder, name, secret, out made));
+        else if (mode == Mode.Upgrade) error = Busy.Run(FindForm(), "Upgrading your vault", (say, stop) => v = Vault.Upgrade(Folder, name, secret, out made));
+        else if (mode == Mode.Recover) error = Busy.Run(FindForm(), "Setting the new password", (say, stop) => v = Vault.Recover(Folder, key, name, secret, out made));
+        else if (mode == Mode.ChooseOwn) error = Busy.Run(FindForm(), "Setting your password", (say, stop) => { var t = Vault.Open(Folder, name, temporary); try { t.ChangePassword(secret); } catch { t.Dispose(); throw; } v = t; });
+        else error = Busy.Run(FindForm(), "Signing in", (say, stop) => { var t = Vault.Open(Folder, name, secret); if (t.Me.MustChange) t.Dispose(); else v = t; });
+        if (error == null && v == null) { temporary = secret; typedName = name; Show(Mode.ChooseOwn, ""); return; }   // nothing is open until they have their own password
+        First.Text = ""; if (Second != null) Second.Text = "";
+        if (error == null) { lastName = v.Me.Name; temporary = ""; if (made != null) ShowRecovery(FindForm(), made); opened(v); return; }
+        if (IsWrong(error)) { wrong++; if (wrong >= 5) waitUntil = DateTime.UtcNow.AddSeconds(Math.Min(300, 5 * Math.Pow(2, wrong - 5))); message.Text = mode == Mode.Recover ? "That recovery key did not work." : "Wrong name or password. Check Caps Lock. If you're sure they're right, vault.key may be damaged."; }
+        else message.Text = error.Message;
         First.Focus();
     }
 
@@ -67,7 +106,7 @@ class LockPanel : Panel
     {
         using (var d = new Dialog("Your recovery key"))
         {
-            d.Body.Controls.Add(Theme.Label("Write this down on paper and keep it somewhere safe, away from this computer. It opens the vault if you forget the password, and it won't be shown again.", Theme.Text, Theme.Ink, Theme.S(480)));
+            d.Body.Controls.Add(Theme.Label("Write this down on paper and keep it somewhere safe, away from this computer. It lets an administrator set a new password if theirs is forgotten. It works once and won't be shown again. Any older recovery key no longer works.", Theme.Text, Theme.Ink, Theme.S(480)));
             d.Body.Controls.Add(new TextBox { Text = key, ReadOnly = true, Font = new Font("Consolas", 15f), Width = Theme.S(480), TextAlign = HorizontalAlignment.Center, BackColor = Theme.Raised, ForeColor = Theme.Good, BorderStyle = BorderStyle.FixedSingle, Margin = new Padding(0, Theme.S(12), 0, Theme.S(12)), TabStop = false });
             var sure = new CheckBox { Text = "I wrote it down", AutoSize = true, ForeColor = Theme.Ink }; d.Body.Controls.Add(sure);
             var ok = d.Add("Continue", true, DialogResult.OK); ok.Enabled = false; sure.CheckedChanged += (s, e) => ok.Enabled = sure.Checked; d.ControlBox = false; d.FormClosing += (s, e) => { if (!sure.Checked) e.Cancel = true; };
@@ -125,6 +164,7 @@ class MainForm : AppWindow, IMessageFilter
         Vault = v; folder = v.Folder; lastUse = DateTime.UtcNow;
         if (remember) try { Directory.CreateDirectory(Path.GetDirectoryName(Remembered)); File.WriteAllText(Remembered, folder); } catch (IOException) { } catch (UnauthorizedAccessException) { }
         ApplySettings(); ShowLibrary(); if (v.Warning != "") Dialog.Tell(this, "Please read", v.Warning);
+        if (Vault == v && v.Restored) { v.Restored = false; ((LibraryPanel)Page).Verify(this); }
     }
 
     public void ShowLibrary() { Text = Theme.AppName; Switch(new LibraryPanel(Vault, ShowStudy, () => Lock(""))); }

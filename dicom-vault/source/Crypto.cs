@@ -125,6 +125,39 @@ static unsafe class Crypto
         using (var mac = new HMACSHA256(master)) return mac.ComputeHash(Encoding.UTF8.GetBytes("DICOM Vault v1 " + purpose));
     }
 
+    // ---- Key pairs (ECDH P-384). Something sealed to the public half can only be opened with the private half. ----
+
+    public static void NewPair(out byte[] own, out byte[] open)
+    {
+        using (var k = CngKey.Create(CngAlgorithm.ECDiffieHellmanP384, null, new CngKeyCreationParameters { ExportPolicy = CngExportPolicies.AllowPlaintextExport })) { own = k.Export(CngKeyBlobFormat.EccPrivateBlob); open = k.Export(CngKeyBlobFormat.EccPublicBlob); }
+    }
+
+    // The shared secret goes in as well, so breaking the key pair alone is not enough
+    static byte[] Agree(CngKey own, byte[] other, byte[] shared, byte[] context)
+    {
+        using (var them = CngKey.Import(other, CngKeyBlobFormat.EccPublicBlob))
+        using (var dh = new ECDiffieHellmanCng(own) { KeyDerivationFunction = ECDiffieHellmanKeyDerivationFunction.Hash, HashAlgorithm = CngAlgorithm.Sha256, SecretPrepend = shared, SecretAppend = context }) return dh.DeriveKeyMaterial(them);
+    }
+
+    public static byte[] SealTo(byte[] open, byte[] shared, byte[] plain, byte[] aad)
+    {
+        byte[] once, onceOpen; NewPair(out once, out onceOpen);
+        using (var k = CngKey.Import(once, CngKeyBlobFormat.EccPrivateBlob))
+        {
+            var key = Agree(k, open, shared, KeyFile.Join(aad, onceOpen, open));
+            try { return KeyFile.Join(BitConverter.GetBytes(onceOpen.Length), onceOpen, SealBox(key, plain, aad)); } finally { Wipe(key); Wipe(once); }
+        }
+    }
+
+    public static byte[] OpenWith(byte[] own, byte[] shared, byte[] data, byte[] aad)
+    {
+        int n = data.Length < 4 ? -1 : BitConverter.ToInt32(data, 0); if (n < 8 || n > data.Length - 4) throw new TamperedException();
+        var onceOpen = new byte[n]; Buffer.BlockCopy(data, 4, onceOpen, 0, n); var box = new byte[data.Length - 4 - n]; Buffer.BlockCopy(data, 4 + n, box, 0, box.Length); byte[] key;
+        try { using (var k = CngKey.Import(own, CngKeyBlobFormat.EccPrivateBlob)) key = Agree(k, onceOpen, shared, KeyFile.Join(aad, onceOpen, k.Export(CngKeyBlobFormat.EccPublicBlob))); }
+        catch (TamperedException) { throw; } catch (Exception e) { if (!(e is CryptographicException || e is ArgumentException)) throw; throw new TamperedException(); }
+        try { return OpenBox(key, box, aad); } finally { Wipe(key); }
+    }
+
     public static string Hex(byte[] data)
     {
         var text = new StringBuilder(data.Length * 2);

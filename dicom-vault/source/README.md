@@ -15,20 +15,25 @@ The app is C# with Windows Forms. It uses only what comes with Windows, with no 
 | File | What it does |
 |---|---|
 | [`Crypto.cs`](Crypto.cs) | Calls the Windows encryption functions |
-| [`Vault.cs`](Vault.cs) | The encrypted store: keys, files, index, activity log, backup and repair |
+| [`Keys.cs`](Keys.cs) | `vault.key`: the people who can sign in, and the master key sealed for each of them |
+| [`Vault.cs`](Vault.cs) | The encrypted store: files, index, activity log, key changes, backup, restore and repair |
 | [`Dicom.cs`](Dicom.cs), [`DicomNames.cs`](DicomNames.cs) | Reads and writes DICOM, and removes patient details |
 | [`Codecs.cs`](Codecs.cs) | RLE, JPEG, lossless JPEG and JPEG-LS |
 | [`Imaging.cs`](Imaging.cs), [`Measure.cs`](Measure.cs) | Pixels, series order, three-plane rebuilds and measurements |
 | [`Viewport.cs`](Viewport.cs), [`Viewer.cs`](Viewer.cs) | The viewer |
 | [`Library.cs`](Library.cs), [`Importer.cs`](Importer.cs), [`Documents.cs`](Documents.cs) | Study list, importing and documents |
-| [`MainForm.cs`](MainForm.cs), [`Theme.cs`](Theme.cs) | Lock screen, main window, automatic locking and colors |
+| [`People.cs`](People.cs) | The People and Activity log windows |
+| [`MainForm.cs`](MainForm.cs), [`Theme.cs`](Theme.cs) | Sign-in screen, main window, automatic locking and colors |
 
 ## 🔐 How the vault is protected
 
-- A random 256-bit master key is wrapped twice: once by your password (PBKDF2-HMAC-SHA-512, 600,000 rounds) and once by the recovery key.
+- A random 256-bit master key protects the vault. It is sealed separately for each person and for the recovery key. Each password opens only that person's own key, through PBKDF2-HMAC-SHA-512 with 600,000 rounds.
+- Changing or resetting a password, removing someone, changing a role or using the recovery key makes a new master key, so an old copy of `vault.key` no longer opens the vault. If the computer stops half way, the next sign-in finishes the change.
 - Each file has its own random key and is encrypted with AES-256-GCM in 1 MB blocks, so blocks can't be changed, reordered or cut off unnoticed.
-- The study list and activity log are encrypted too, and each log entry is chained to the one before it.
-- Someone who can write to the vault folder could replace the whole folder with an older copy of itself. The app can't detect that.
+- The study list and activity log are encrypted too. Each log entry is chained to the one before it, and the position of the last entry is sealed separately, so missing entries are noticed.
+- The number of log entries is also written to the Windows Application event log, with a random vault ID and nothing about patients. If an older copy of the log is put back, the app warns at the next sign-in. This needs the event log on the same computer: a computer administrator can clear it, and old events are overwritten in time.
+- Wrong passwords are sealed with a public key, so they can be recorded while the vault is locked but only read after signing in. A name that isn't in the vault is recorded as unknown, in case someone typed their password there.
+- Roles are enforced by the app. Everyone who can sign in can decrypt the vault, so a skilled person with a valid password could get around them.
 
 ## 🔨 Build and test
 

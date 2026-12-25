@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Drawing;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 
@@ -35,7 +36,7 @@ class LibraryPanel : Panel
     readonly Vault vault; readonly Action<List<Item>> open; readonly Action lockNow;
     public readonly DarkList Studies = new DarkList(new[] { "Patient", "Patient ID", "Born", "Study date", "Type", "Description", "Accession", "Images", "Files" }, new[] { 20, 12, 10, 14, 8, 22, 11, 7, 6 });
     public readonly DarkList Files = new DarkList(new[] { "Document or report", "Type", "Size", "Added (UTC)" }, new[] { 50, 15, 12, 18 });
-    readonly TextBox search = Theme.Box(false, Theme.S(280)); readonly Label status = Theme.Label("", Theme.Small, Theme.Muted, 0), empty = Theme.Label("Nothing here yet. Click Import DICOM, or drag files and folders into this window.", Theme.Head, Theme.Muted, 0);
+    readonly TextBox search = Theme.Box(false, Theme.S(280)); readonly Label status = Theme.Label("", Theme.Small, Theme.Muted, 0), backup = Theme.Label("", Theme.Small, Theme.Muted, 0), empty = Theme.Label("Nothing here yet. Click Import DICOM, or drag files and folders into this window.", Theme.Head, Theme.Muted, 0);
     List<List<Item>> shown = new List<List<Item>>();
 
     static string Group(Item i) { return i.PatientId + "|" + i.StudyUid; }
@@ -47,11 +48,13 @@ class LibraryPanel : Panel
         var top = Theme.Flow(false); top.Dock = DockStyle.Top; top.BackColor = Theme.Panel; top.Padding = new Padding(Theme.S(10), Theme.S(6), Theme.S(10), Theme.S(6));
         top.Controls.Add(Theme.Button("Import DICOM files", true, () => PickFiles(false))); top.Controls.Add(Theme.Button("Import folder or CD", true, PickFolder)); top.Controls.Add(Theme.Button("Add documents", false, () => PickFiles(true)));
         top.Controls.Add(Theme.Button("Open images", false, OpenSelected)); top.Controls.Add(Theme.Button("Notes", false, () => { var s = Selected(); if (s != null) EditNotes(FindForm(), vault, s[0]); }));
-        top.Controls.Add(Theme.Button("Save a copy", false, Export)); top.Controls.Add(Theme.Button("Delete", false, Delete));
+        top.Controls.Add(Theme.Button("Save a copy", false, Export)); if (vault.IsAdmin) top.Controls.Add(Theme.Button("Delete", false, Delete));
         top.Controls.Add(Theme.Button("Vault settings", false, Settings)); top.Controls.Add(Theme.Button("Lock", false, lockNow));
+        backup.Margin = new Padding(Theme.S(12), Theme.S(9), 0, 0);
 
         var find = Theme.Flow(false); find.Dock = DockStyle.Top; find.Padding = new Padding(Theme.S(10), Theme.S(8), 0, 0);
-        var tip = Theme.Label("Search", Theme.Text, Theme.Muted, 0); tip.Margin = new Padding(0, Theme.S(7), Theme.S(8), 0); find.Controls.Add(tip); find.Controls.Add(search); status.Margin = new Padding(Theme.S(12), Theme.S(9), 0, 0); find.Controls.Add(status);
+        var tip = Theme.Label("Search", Theme.Text, Theme.Muted, 0); tip.Margin = new Padding(0, Theme.S(7), Theme.S(8), 0); find.Controls.Add(tip); find.Controls.Add(search); status.Margin = new Padding(Theme.S(12), Theme.S(9), 0, 0); find.Controls.Add(status); find.Controls.Add(backup);
+        if (vault.IsAdmin && vault.FailedBefore > 0) { var failed = Theme.Label(vault.FailedBefore + " failed sign-in(s) since last time. See the activity log.", Theme.Small, Theme.Warn, 0); failed.Margin = new Padding(Theme.S(12), Theme.S(9), 0, 0); find.Controls.Add(failed); }
         var below = new Panel { Dock = DockStyle.Bottom, Height = Theme.S(190), Padding = new Padding(Theme.S(10), Theme.S(4), Theme.S(10), Theme.S(10)) }; below.Controls.Add(Files);
         var middle = new Panel { Dock = DockStyle.Fill, Padding = new Padding(Theme.S(10), 0, Theme.S(10), Theme.S(4)) }; empty.AutoSize = false; empty.Dock = DockStyle.Fill; empty.TextAlign = ContentAlignment.MiddleCenter; middle.Controls.Add(Studies); middle.Controls.Add(empty);
         Controls.Add(middle); Controls.Add(below); Controls.Add(find); Controls.Add(top);
@@ -80,7 +83,15 @@ class LibraryPanel : Panel
         if (Studies.SelectedIndices.Count == 0 && Studies.Items.Count > 0) Studies.Items[0].Selected = true;
         Studies.EndUpdate(); Studies.Visible = shown.Count > 0; empty.Visible = shown.Count == 0; empty.Text = vault.Items.Count == 0 ? "Nothing here yet. Click Import DICOM files, or drag files and folders into this window." : "No studies match your search.";
         status.Text = shown.Count + (shown.Count == 1 ? " study, " : " studies, ") + SizeText(vault.Items.Sum(i => i.Size)) + " stored, all encrypted";
+        ShowBackupAge();
         FillFiles();
+    }
+
+    const int BackupDays = 7;   // remind after this many days
+    void ShowBackupAge()
+    {
+        int age = vault.BackupAge(); bool late = vault.Items.Count > 0 && (age < 0 || age >= BackupDays);
+        backup.Text = age < 0 ? (vault.Items.Count == 0 ? "" : "Not backed up yet. Use Vault settings to make a backup.") : "Last backup: " + (age == 0 ? "today" : age == 1 ? "yesterday" : age + " days ago") + (late ? ". Time for a new one." : ""); backup.ForeColor = late ? Theme.Warn : Theme.Muted;
     }
 
     static string Types(IEnumerable<Item> g) { return string.Join(", ", g.Where(i => i.Frames > 0).Select(i => i.Modality).Distinct().ToArray()); }
@@ -138,7 +149,7 @@ class LibraryPanel : Panel
         try { if (error != null) throw error; w = DocumentWindow.For(i, data); }
         catch (Exception e) { if (!(e is IOException || e is DicomException || e is TamperedException)) throw; Dialog.Tell(owner, "Can't open this", e.Message); return; }
         finally { Crypto.Wipe(data); }
-        vault.Audit("Opened document " + i.Name);
+        vault.Audit("Opened document " + i.Name, i);
         if (w == null) { Dialog.Tell(owner, "No preview", "This type of file can't be shown inside the app. Use Save a copy to open it in another program. The saved copy is not encrypted, so delete it when you're done."); return; }
         using (w) w.ShowDialog(owner);
     }
@@ -150,7 +161,7 @@ class LibraryPanel : Panel
             var box = new TextBox { Multiline = true, ScrollBars = ScrollBars.Vertical, AcceptsReturn = true, Size = new Size(Theme.S(560), Theme.S(300)), Font = new Font("Segoe UI", 10.5f), BackColor = Theme.Raised, ForeColor = Theme.Ink, BorderStyle = BorderStyle.FixedSingle, Text = vault.Get(NoteKey(i)) };
             d.Body.Controls.Add(Theme.Label(i.Patient + ", ID " + i.PatientId + "\n" + i.StudyDate + "  " + i.StudyText, Theme.Text, Theme.Muted, 0)); d.Body.Controls.Add(box);
             d.Add("Save", true, DialogResult.OK); d.Add("Cancel", false, DialogResult.Cancel); d.AcceptButton = null; d.ActiveControl = box;
-            if (d.ShowDialog(owner) == DialogResult.OK && box.Text != vault.Get(NoteKey(i))) { vault.Audit("Notes changed for study " + i.StudyDate + " " + i.StudyText + ", patient ID " + i.PatientId); vault.Set(NoteKey(i), box.Text); }
+            if (d.ShowDialog(owner) == DialogResult.OK && box.Text != vault.Get(NoteKey(i))) { vault.Audit("Notes changed", i); vault.Set(NoteKey(i), box.Text); }
         }
     }
 
@@ -187,19 +198,19 @@ class LibraryPanel : Panel
                 saved++;
             }
         }
-        finally { vault.Audit("Saved " + saved + (anonymous ? " anonymized" : "") + " file(s) outside the vault, study of patient ID " + items[0].PatientId); }
+        finally { vault.Audit("Saved " + saved + (anonymous ? " anonymized" : "") + " file(s) outside the vault, in " + target, items[0]); }
     }
 
     void Delete()
     {
+        if (!vault.IsAdmin) return;
         List<Item> what; string name;
         if (Files.ContainsFocus && Files.SelectedItems.Count > 0) { what = Files.SelectedItems.Cast<ListViewItem>().Select(x => (Item)x.Tag).ToList(); name = what.Count == 1 ? what[0].Name : what.Count + " documents"; }
         else { what = Selected(); if (what == null) return; name = "the whole study:\n\n" + what[0].Patient + ", ID " + what[0].PatientId + "\n" + what[0].StudyDate + "  " + what[0].StudyText + "\n" + what.Count + " file(s)"; }
         if (!Dialog.Ask(FindForm(), "Delete for good", "Delete " + name + "\n\nThis can't be undone, and the files do not go to the Recycle Bin. Copies in a backup stay there until you back up to that folder again.", "Delete for good")) return;
-        string id = what[0].PatientId;
         foreach (var i in what) for (int n = 1; n <= Math.Max(1, i.Frames); n++) { vault.Extra.Remove("marks:" + i.SopUid + "#" + n); vault.Extra.Remove("key:" + i.SopUid + "#" + n); }
         if (!vault.Items.Except(what).Any(i => Group(i) == Group(what[0]))) vault.Extra.Remove(NoteKey(what[0]));
-        int count = what.Count; vault.Audit("Deleted " + count + " file(s), patient ID " + id); vault.Delete(what); Fill();
+        int count = what.Count; vault.Audit("Deleted " + count + " file(s)", what[0]); vault.Delete(what); Fill();
     }
 
     // ---- Vault settings ----
@@ -208,53 +219,75 @@ class LibraryPanel : Panel
     {
         using (var d = new Dialog("Vault settings"))
         {
-            d.Body.Controls.Add(Theme.Label("Vault folder: " + vault.Folder, Theme.Small, Theme.Muted, Theme.S(480)));
-            var row = Theme.Flow(false); row.Controls.Add(Theme.Label("Lock after this many minutes without use:  ", Theme.Text, Theme.Ink, 0)); var minutes = new NumericUpDown { Minimum = 1, Maximum = 120, Value = MainForm.LockMinutes(vault), Width = Theme.S(70), BackColor = Theme.Raised, ForeColor = Theme.Ink }; row.Controls.Add(minutes); d.Body.Controls.Add(row);
-            var hide = new CheckBox { Text = "Block screenshots and screen sharing of this window", AutoSize = true, ForeColor = Theme.Ink, Checked = vault.Get("set:hide") == "1", Margin = new Padding(0, Theme.S(6), 0, Theme.S(10)) }; d.Body.Controls.Add(hide);
-            d.Body.Controls.Add(Theme.Button("Back up the vault...", false, () => Backup(d))); d.Body.Controls.Add(Theme.Button("Check every stored file for damage", false, () => Verify(d)));
-            d.Body.Controls.Add(Theme.Button("Show the activity log", false, () => { using (var w = new DocumentWindow("Activity log (UTC)")) { w.ShowText(string.Join("\r\n", Enumerable.Reverse(vault.AuditEntries()).Select(x => x.Replace("\t", "    ")).ToArray()), true); w.ShowDialog(d); } }));
-            d.Body.Controls.Add(Theme.Button("Change password...", false, () => ChangePassword(d))); d.Body.Controls.Add(Theme.Button("Replace the recovery key...", false, () => NewRecovery(d)));
-            d.Add("Save", true, DialogResult.OK); d.Add("Close", false, DialogResult.Cancel);
-            if (d.ShowDialog(FindForm()) != DialogResult.OK) return;
+            d.Body.Controls.Add(Theme.Label("Vault folder: " + vault.Folder, Theme.Small, Theme.Muted, Theme.S(480))); d.Body.Controls.Add(Theme.Label("Signed in as " + vault.Me.Name + (vault.IsAdmin ? ", administrator" : ", standard user"), Theme.Small, Theme.Muted, Theme.S(480)));
+            var row = Theme.Flow(false); row.Controls.Add(Theme.Label("Lock after this many minutes without use:  ", Theme.Text, Theme.Ink, 0)); var minutes = new NumericUpDown { Minimum = 1, Maximum = 120, Value = MainForm.LockMinutes(vault), Width = Theme.S(70), BackColor = Theme.Raised, ForeColor = Theme.Ink }; row.Controls.Add(minutes);
+            var hide = new CheckBox { Text = "Block screenshots and screen sharing of this window", AutoSize = true, ForeColor = Theme.Ink, Checked = vault.Get("set:hide") == "1", Margin = new Padding(0, Theme.S(6), 0, Theme.S(10)) }; if (vault.IsAdmin) { d.Body.Controls.Add(row); d.Body.Controls.Add(hide); }
+            d.Body.Controls.Add(Theme.Button("Back up the vault...", false, () => Backup(d))); d.Body.Controls.Add(Theme.Button("Check every stored file for damage", false, () => Verify(d))); d.Body.Controls.Add(Theme.Button("Change my password...", false, () => ChangePassword(d)));
+            if (vault.IsAdmin)
+            {
+                d.Body.Controls.Add(Theme.Button("People...", false, () => { using (var w = new PeopleWindow(vault)) w.ShowDialog(d); })); d.Body.Controls.Add(Theme.Button("Activity log...", false, () => { using (var w = new LogWindow(vault)) w.ShowDialog(d); }));
+                d.Body.Controls.Add(Theme.Button("Replace the recovery key...", false, () => NewRecovery(d))); d.Add("Save", true, DialogResult.OK);
+            }
+            d.Add("Close", false, DialogResult.Cancel);
+            if (d.ShowDialog(FindForm()) != DialogResult.OK || vault.Closed) { if (!vault.Closed) ShowBackupAge(); return; }
             vault.Extra["set:lock"] = ((int)minutes.Value).ToString(); vault.Audit("Settings changed: lock after " + minutes.Value + " min, screenshots " + (hide.Checked ? "blocked" : "allowed")); vault.Set("set:hide", hide.Checked ? "1" : "");
-            ((MainForm)FindForm()).ApplySettings();
+            ((MainForm)FindForm()).ApplySettings(); ShowBackupAge();
         }
+    }
+
+    // A change that could not be finished closes the vault, so the next sign-in can finish it
+    public static void Gone(Form from, Exception error)
+    {
+        var main = Application.OpenForms.OfType<MainForm>().FirstOrDefault(); if (main != null) main.BeginInvoke((Action)(() => main.Lock(error == null ? "" : error.Message)));
+    }
+
+    // For anything that leaves the vault: a print, a picture, a copy of the log. It goes in the activity log first.
+    // When the vault was locked while a Windows dialog was open, or the log can't be written, nothing leaves.
+    public static bool Release(Form owner, Vault vault, string what, Item about, Action act)
+    {
+        try
+        {
+            bool open = vault.Audit(what, about); if (owner != null && owner.IsDisposed) owner = Application.OpenForms.OfType<MainForm>().FirstOrDefault();
+            if (!open) { if (owner != null) Dialog.Tell(owner, "Stopped", "The vault was locked in the meantime, so nothing was saved or printed."); return false; }
+            act(); return true;
+        }
+        catch (Exception e) { if (!(e is IOException || e is UnauthorizedAccessException || e is System.Drawing.Printing.InvalidPrinterException || e is ExternalException || e is System.ComponentModel.Win32Exception)) throw; vault.Audit("That did not finish: " + what, about); if (owner != null) Dialog.Tell(owner, "That did not work", e.Message); return false; }
     }
 
     void Backup(Form owner)
     {
         string target; using (var d = new FolderBrowserDialog { Description = "Choose an empty folder, ideally on another drive, or an earlier backup of this vault" }) { if (d.ShowDialog(owner) != DialogResult.OK) return; target = d.SelectedPath; }
         if (IsDisposed) return;
-        int n = 0; var error = Busy.Run(owner, "Backing up", (say, stop) => n = vault.Backup(target, (i, all) => { Busy.Check(stop); say("Copying and checking " + (i + 1) + " of " + all); }));
-        Dialog.Tell(owner, "Backup", error != null ? "The backup did not finish: " + error.Message : n + " new file(s) copied and checked. The backup is encrypted and opens with the password you use now. If you change the password later, make a new backup too.");
+        int n = 0; var error = Busy.Run(owner, "Backing up", (say, stop) => n = vault.Backup(target, (i, all) => { Busy.Check(stop); say("Copying and comparing " + (i + 1) + " of " + all); })); var bad = vault.BackupProblems;
+        Dialog.Tell(owner, "Backup", error != null ? "The backup did not finish: " + error.Message + "\n\nRun it again to the same folder." : bad.Count > 0 ? "WARNING: " + bad.Count + " file(s) in the vault have a problem:\n\n" + string.Join("\n", bad.ToArray()) : n + " file(s) copied. Every file in the backup was compared with the vault and matches. The backup is encrypted and opens with the passwords in use now. After a password change, make a new backup.");
     }
 
-    void Verify(Form owner)
+    public void Verify(Form owner)
     {
         List<string> bad = null; var error = Busy.Run(owner, "Checking", (say, stop) => bad = vault.Verify((i, all) => { Busy.Check(stop); say("Checking " + (i + 1) + " of " + all); }));
-        if (error == null) vault.Audit("Checked " + vault.Items.Count + " file(s): " + bad.Count + " problem(s)");
-        Dialog.Tell(owner, "Check finished", error != null ? error.Message : bad.Count == 0 ? "All " + vault.Items.Count + " file(s) are complete and unchanged." : bad.Count + " file(s) have a problem. Restore them from a backup:\n\n" + string.Join("\n", bad.ToArray()));
+        vault.Audit(error != null ? "A check of the stored files was stopped" : "Checked " + vault.Items.Count + " file(s): " + bad.Count + " problem(s)");
+        Dialog.Tell(owner, "Check finished", error != null ? error.Message : bad.Count == 0 ? "All " + vault.Items.Count + " file(s) are complete and unchanged." : bad.Count + " file(s) have a problem. To get them back, lock the vault and use Restore a backup:\n\n" + string.Join("\n", bad.ToArray()));
     }
 
-    bool Confirm(Form owner)
+    public static bool Confirm(Form owner, Vault vault)
     {
-        string p = Dialog.Input(owner, "Confirm", "Type your current password:", "", true); if (p == null) return false; bool ok = false;
+        string p = Dialog.Input(owner, "Confirm", "Type your own password to confirm:", "", true); if (p == null || vault.Closed) return false; bool ok = false;
         Busy.Run(owner, "Checking the password", (say, stop) => ok = vault.CheckPassword(p)); if (!ok) { vault.Audit("Wrong password when changing security settings"); Dialog.Tell(owner, "Confirm", "That password is not right."); } return ok;
     }
 
     void ChangePassword(Form owner)
     {
-        if (!Confirm(owner)) return;
+        if (!Confirm(owner, vault)) return;
         string a = Dialog.Input(owner, "New password", "New password, at least " + Vault.MinPassword + " characters:", "", true); if (a == null) return;
         string problem = Vault.PasswordProblem(a); if (problem != "") { Dialog.Tell(owner, "New password", problem); return; }
         if (Dialog.Input(owner, "New password", "Type it again:", "", true) != a) { Dialog.Tell(owner, "New password", "The two passwords were different. Nothing was changed."); return; }
-        var error = Busy.Run(owner, "Changing the password", (say, stop) => vault.ChangePassword(a));
-        Dialog.Tell(owner, "New password", error == null ? "Password changed. Older backups still open with the old password, so make a new backup and delete the old ones if the old password was exposed." : error.Message);
+        if (vault.Closed) return; var error = Busy.Run(owner, "Changing the password", (say, stop) => vault.ChangePassword(a)); if (vault.Closed) { Gone(owner, error); return; }
+        Dialog.Tell(owner, "New password", error == null ? "Password changed. The old one no longer opens this vault, even with an old copy of its key file. Older backups still open with the old password, so make a new backup and delete the old ones." : error.Message);
     }
 
     void NewRecovery(Form owner)
     {
-        if (!Confirm(owner)) return; string key = null; var error = Busy.Run(owner, "Making a new key", (say, stop) => key = vault.ReplaceRecoveryKey());
+        if (!Confirm(owner, vault)) return; string key = null; var error = Busy.Run(owner, "Making a new key", (say, stop) => key = vault.ReplaceRecoveryKey()); if (vault.Closed) { Gone(owner, error); return; }
         if (error != null) Dialog.Tell(owner, "Recovery key", error.Message); else LockPanel.ShowRecovery(owner, key);
     }
 }

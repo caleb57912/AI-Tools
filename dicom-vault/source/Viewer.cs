@@ -42,22 +42,22 @@ class ViewerPanel : Panel
     const double MemoryShare = 0.4;   // part of the computer's memory that open series may use
     // =====================================================
 
-    readonly Vault vault; readonly Action back; readonly Action<string> log;
+    readonly Vault vault; readonly Action back;
     readonly ToolStrip bar = new ToolStrip { GripStyle = ToolStripGripStyle.Hidden, Renderer = new DarkRenderer(), Font = Theme.Text, BackColor = Theme.Panel, ForeColor = Theme.Ink, Dock = DockStyle.Top, CanOverflow = true };
     readonly Panel strip = new Panel { Dock = DockStyle.Left, Width = Theme.S(250), AutoScroll = true, BackColor = Theme.Panel }, grid = new Panel { Dock = DockStyle.Fill, BackColor = Color.Black };
     public readonly List<Viewport> Views = new List<Viewport>(); public readonly List<SeriesCard> Cards = new List<SeriesCard>();
     readonly Dictionary<string, Task<SeriesStack>> loaded = new Dictionary<string, Task<SeriesStack>>(); readonly Dictionary<string, long> lastUse = new Dictionary<string, long>(); long clock;
     readonly Dictionary<string, List<Mark>> marks = new Dictionary<string, List<Mark>>(); readonly HashSet<string> keys = new HashSet<string>();
     readonly System.Windows.Forms.Timer cine = new System.Windows.Forms.Timer(); readonly Dictionary<Tool, ToolStripItem> toolItems = new Dictionary<Tool, ToolStripItem>();
-    readonly ToolStripButton link, cineButton, keyButton; readonly CancellationTokenSource closing = new CancellationTokenSource(); readonly string title;
+    readonly ToolStripButton link, cineButton, keyButton; readonly CancellationTokenSource closing = new CancellationTokenSource(); readonly string title; readonly Dictionary<string, Item> bySop = new Dictionary<string, Item>();
     ToolStripDropDownButton measure; int columns = 1, rows = 1; Tool tool = Tool.Scroll; bool showText = true, hideNames, showMarks = true, linkWindow, smooth = true, crossLines = true;
     public Viewport Active { get { return Views.FirstOrDefault(v => v.Active) ?? Views[0]; } }
 
     public ViewerPanel(Vault vault, List<Item> items, Action back)
     {
-        this.vault = vault; this.back = back; log = vault.Audit; Dock = DockStyle.Fill; BackColor = Color.Black; Font = Theme.Text;
+        this.vault = vault; this.back = back; Dock = DockStyle.Fill; BackColor = Color.Black; Font = Theme.Text;
         title = items[0].Patient;
-        foreach (var i in items) lock (marks) LoadMarks(i);
+        foreach (var i in items) lock (marks) { LoadMarks(i); bySop[i.SopUid] = i; }
 
         bar.Items.Add(Do("‹ Library", "Back to the list of studies (Backspace)", back)); bar.Items.Add(new ToolStripSeparator());
         ToolButton(Tool.Scroll, "Scroll", "Drag up or down to move through images (S)"); ToolButton(Tool.Window, "Window", "Drag to change brightness and contrast (W). The right mouse button always does this");
@@ -113,7 +113,8 @@ class ViewerPanel : Panel
         SetLayout(1, 1); SetTool(Tool.Scroll); PlaceCards();
         var first = Cards.FirstOrDefault(c => c.Items.Any(i => i.Frames > 0)); if (first != null) Load(first.Uid, Views[0]);
         ThreadPool.QueueUserWorkItem(s => Thumbnails());
-        log("Opened study of patient ID " + items[0].PatientId + ", study " + items[0].StudyDate + " " + items[0].StudyText);
+        vault.Audit("Opened study", items[0]);
+        foreach (var other in items.Where(i => i.IsDicom && i.StudyUid != items[0].StudyUid).GroupBy(i => i.StudyUid)) vault.Audit("Older study listed for comparison, with previews", other.First());
     }
 
     const string HelpText = "MOUSE\nLeft button: the chosen tool\nRight button: brightness and contrast\nMiddle button: move the image\nWheel: next or previous image\nCtrl + wheel: zoom\nDouble-click: enlarge one view, or go back\n\nKEYBOARD\nUp / Down: previous or next image (Page Up / Down: ten at a time)\nHome / End: first or last image\nLeft / Right: previous or next series\n1 to 9: brightness presets, 0: from the file\nSpace: play or stop\nS scroll, W window, Z zoom, P pan, M magnify, X locate\nL length, A angle, B Cobb, E ellipse, O rectangle, V value, N arrow, T text\nDel: delete the selected measurement, Esc: cancel\nI invert, F flip, . and , turn, R reset, H hide text\nK mark key image, J next key image\nCtrl + L: lock now\n\nAngles: drag the first line, then click the third point. Cobb: drag the first line, then click both ends of the second line.\n\nLinked scrolling only follows views that share the same scan position. Otherwise it moves by the same number of images.";
@@ -392,10 +393,15 @@ class ViewerPanel : Panel
         }
     }
 
+    Item ItemOf(string key) { Item i; int at = key.LastIndexOf('#'); return at > 0 && bySop.TryGetValue(key.Substring(0, at), out i) ? i : null; }
+    string ImageText(string key) { var i = ItemOf(key); return i == null ? "" : " on image " + i.InstanceNumber + (i.Frames > 1 ? ", frame " + key.Substring(key.LastIndexOf('#') + 1) : ""); }
+    Item Shown() { var f = Active.Current; return f == null ? null : f.Source ?? Active.Stack.Info; }
+
     void SaveMarks(string key)
     {
         if (key.StartsWith("mpr:")) return;   // rebuilt images aren't stored, so their measurements last until the study is closed
         vault.Set("marks:" + key, string.Join("\n", marks[key].Select(m => m.Save()).ToArray()));
+        vault.Audit("Measurements changed" + ImageText(key) + ", now " + marks[key].Count, ItemOf(key));
     }
 
     void ClearMarks()
@@ -410,7 +416,7 @@ class ViewerPanel : Panel
         var f = Active.Current; if (f == null) return;
         if (f.Key.StartsWith("mpr:")) { keyButton.Checked = false; Dialog.Tell(FindForm(), "Key image", "Only original images can be marked, not rebuilt ones."); return; }
         if (!keys.Add(f.Key)) keys.Remove(f.Key);
-        vault.Set("key:" + f.Key, keys.Contains(f.Key) ? "1" : ""); keyButton.Checked = keys.Contains(f.Key); foreach (var v in Views) v.Invalidate();
+        vault.Set("key:" + f.Key, keys.Contains(f.Key) ? "1" : ""); vault.Audit((keys.Contains(f.Key) ? "Key image marked" : "Key image mark removed") + ImageText(f.Key), ItemOf(f.Key)); keyButton.Checked = keys.Contains(f.Key); foreach (var v in Views) v.Invalidate();
     }
 
     void NextKey()
@@ -463,7 +469,11 @@ class ViewerPanel : Panel
         if (Active.Current == null) return;
         if (!hideNames && showText && !Dialog.Ask(FindForm(), "Save a picture", "The picture will show the patient's name and will NOT be encrypted. To leave the name out, cancel and use View > Hide patient names.", "Save it anyway")) return;
         using (var d = new SaveFileDialog { Filter = "PNG picture|*.png", FileName = "image.png" })
-            if (d.ShowDialog(FindForm()) == DialogResult.OK) { using (var b = Active.Snapshot()) b.Save(d.FileName, ImageFormat.Png); log("Saved a picture outside the vault: " + Path.GetFileName(d.FileName)); }
+            
+            {
+                var about = Shown(); var owner = FindForm(); if (d.ShowDialog(owner) != DialogResult.OK) return;
+                LibraryPanel.Release(owner, vault, "Saved a picture outside the vault, " + d.FileName, about, () => { using (var b = Active.Snapshot()) b.Save(d.FileName, ImageFormat.Png); });
+            }
     }
 
     void Print()
@@ -475,7 +485,7 @@ class ViewerPanel : Panel
         {
             doc.DefaultPageSettings.Landscape = picture.Width > picture.Height;
             doc.PrintPage += (s, e) => { var r = e.MarginBounds; float k = Math.Min((float)r.Width / picture.Width, (float)r.Height / picture.Height); e.Graphics.DrawImage(picture, r.X, r.Y, picture.Width * k, picture.Height * k); };
-            if (ask.ShowDialog(FindForm()) == DialogResult.OK) try { doc.Print(); log("Printed an image"); } catch (InvalidPrinterException) { Dialog.Tell(FindForm(), "Print", "The printer did not respond."); }
+            var about = Shown(); var owner = FindForm(); if (ask.ShowDialog(owner) == DialogResult.OK) LibraryPanel.Release(owner, vault, "Printed an image on " + doc.PrinterSettings.PrinterName, about, doc.Print);
         }
     }
 

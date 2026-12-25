@@ -8,6 +8,7 @@ using System.Text;
 
 class ImportResult
 {
+    public List<Item> Stored = new List<Item>();
     public int Added, Already, Documents; public List<string> Skipped = new List<string>(), Problems = new List<string>(); public bool Stopped;
     public string Summary()
     {
@@ -55,7 +56,8 @@ static class Importer
         }
         finally
         {
-            vault.Audit("Imported " + r.Added + " DICOM file(s), " + r.Problems.Count + " problem(s)");
+            foreach (var g in r.Stored.GroupBy(i => i.PatientId + "|" + i.StudyUid)) vault.Audit("Imported " + g.Count() + " DICOM file(s)", g.First());
+            vault.Audit("Import finished: " + r.Added + " DICOM file(s) stored, " + r.Already + " already there, " + r.Problems.Count + " problem(s)");
             vault.Save();
         }
         return r;
@@ -102,7 +104,7 @@ static class Importer
         }
         using (var m = new MemoryStream(data)) vault.Add(item, m);
         Crypto.Wipe(data);
-        known[key] = hash; r.Added++;
+        known[key] = hash; r.Added++; r.Stored.Add(item);
         if (item.Hash != hash) throw new IOException("The stored copy does not match the original.");
         if (r.Added % 500 == 0) vault.Save();   // so a crash during a long import loses little
     }
@@ -139,14 +141,14 @@ static class Importer
                     var item = new Item { Name = Path.GetFileName(path), Modality = "DOC" };
                     if (study != null) { item.PatientId = study.PatientId; item.Patient = study.Patient; item.Birth = study.Birth; item.Sex = study.Sex; item.StudyUid = study.StudyUid; item.StudyDate = study.StudyDate; item.StudyTime = study.StudyTime; item.StudyText = study.StudyText; item.Accession = study.Accession; item.Referrer = study.Referrer; }
                     else { item.StudyUid = "documents"; item.StudyText = "Documents"; }
-                    using (var f = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read)) vault.Add(item, f);
+                    using (var f = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read)) vault.Add(item, f); vault.Audit("Added document " + item.Name, item);
                     r.Documents++;
                 }
                 catch (IOException e) { r.Problems.Add(path + ": " + e.Message); }
                 catch (UnauthorizedAccessException) { r.Problems.Add(path + ": Windows does not allow reading this file"); }
             }
         }
-        finally { vault.Audit("Added " + r.Documents + " document(s)"); vault.Save(); }
+        finally { vault.Save(); }
         return r;
     }
 
