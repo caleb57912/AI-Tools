@@ -1,0 +1,70 @@
+<div align="center">
+
+# 📖 How to use DICOM Viewer
+
+[← DICOM Viewer](../README.md)
+
+</div>
+
+---
+
+## 1. Open your scans
+
+Drag files, a folder or a zip file into the window. You can also click **Open files**, or **Open folder or CD** for a whole disc.
+
+If everything belongs to one patient, the newest study opens right away. Otherwise you get a list. Double-click a study to view it. **Studies** at the top left brings you back to the list.
+
+![The list of open studies](../images/studies.png)
+
+## 2. Read the images
+
+Drag series from the left into any view.
+
+| To do this | Use |
+|---|---|
+| Scroll | Mouse wheel, or **↑ ↓** |
+| Choose a tool | **S** scroll, **W** window, **Z** zoom, **P** pan, **M** magnify, **X** locate |
+| Measure | **L** length, **A** angle, **B** Cobb, **E** ellipse, **O** rectangle, **V** point, **N** arrow, **T** text |
+| CT presets | **1** to **9**, and **0** for the scan's own setting |
+| Mark or find a key image | **K** and **J** |
+| Play | **Space** |
+| Reset the view | **R** |
+| Full screen | **F11** |
+| Copy or print the view | **Ctrl+C** or **Ctrl+P** |
+
+**Keys** at the top right lists everything.
+
+### Three planes
+
+**MPR / MIP** rebuilds the scan in three directions. With **Locate**, click a spot to find it in every view. Rebuilt views say *Reconstructed*.
+
+![The same spot found in three planes](../images/three-planes.png)
+
+### Compare with an older study
+
+Open both studies. Older ones for the same patient are listed on the left. With **Link** on, both scroll together by position.
+
+![New and older scans side by side](../images/compare.png)
+
+### PET scans
+
+Values show as **SUV** when the file has what's needed. If they show as **BQML**, something is missing, such as the patient's weight. **Presets** has SUV ranges and color scales.
+
+### X-rays without a scale
+
+If lengths show in pixels, draw a length over something of known size, such as a marker. Then choose **Measure → Set the scale from the selected length** and type its size in mm. This is only exact for objects at the same depth as the marker.
+
+## 3. Save or print
+
+> [!WARNING]
+> Measurements and key images are gone when you close the app.
+
+Use the **Save** menu to copy the view, save it as a picture, save every key image of the series, or print. To leave the patient's name out, choose **View → Hide patient names** first.
+
+---
+
+<div align="center">
+
+[← DICOM Viewer](../README.md) · [All tools](../../README.md)
+
+</div>

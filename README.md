@@ -32,21 +32,21 @@ Pick a tool below. Each one has its own page that explains what it does, how to 
 | Use it on a Mac or Linux computer | [**Browser version →**](password-cleanup-tool/browser-version/) |
 | Read the code | [**Source code →**](password-cleanup-tool/source/) |
 
-## 🩻 DICOM Vault
+## 🩻 DICOM Viewer
 
-**Medical scans sitting in an open folder? This keeps them encrypted, with a viewer built for reading them.**
+**Got medical scans on a disc or in a folder? This opens them, with the tools for reading them.**
 
-<a href="dicom-vault/"><img src="dicom-vault/images/viewer.png" alt="DICOM Vault showing measurements on a made-up CT scan" width="720"></a>
+<a href="dicom-viewer/"><img src="dicom-viewer/images/viewer.png" alt="DICOM Viewer showing measurements on a made-up CT scan" width="720"></a>
 
-- 🔒 **Encrypts everything**, including patient names, reports and notes
+- 📂 **Opens scans** from folders, CDs and zip files, and never changes them
 - 📏 **Reads like a workstation**, with measurements, three planes and side-by-side comparison
 - 🔌 **Works offline**, so scans never leave your computer
 
 | I want to... | Go to |
 |---|---|
-| See what it does | [**DICOM Vault →**](dicom-vault/) |
-| Follow the steps with pictures | [**How to use it →**](dicom-vault/how-to-use/) |
-| Read the code | [**Source code →**](dicom-vault/source/) |
+| See what it does | [**DICOM Viewer →**](dicom-viewer/) |
+| Follow the steps with pictures | [**How to use it →**](dicom-viewer/how-to-use/) |
+| Read the code | [**Source code →**](dicom-viewer/source/) |
 
 ## 💡 How these are made
 
