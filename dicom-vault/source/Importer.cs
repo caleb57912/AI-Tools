@@ -95,7 +95,7 @@ static class Importer
         var item = new Item { Name = name };
         try { DicomFile.Read(data).Describe(item); }
         catch (DicomException e) { r.Problems.Add(label + ": " + e.Message); return; }
-        string hash; using (var sha = SHA256.Create()) hash = Crypto.Hex(sha.ComputeHash(data));
+        string hash = Crypto.Fingerprint(data);
         string key = item.SopUid == "" ? hash : item.SopUid, old;
         if (known.TryGetValue(key, out old))
         {

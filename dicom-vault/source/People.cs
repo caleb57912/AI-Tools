@@ -39,7 +39,7 @@ class PeopleWindow : AppWindow
         using (var d = new Dialog("Add a person"))
         {
             var n = Theme.Box(false, Theme.S(420)); n.AccessibleName = "Name"; var p = Theme.Box(true, Theme.S(420)); p.AccessibleName = "Temporary password"; var a = new CheckBox { Text = "Administrator", AutoSize = true, ForeColor = Theme.Ink };
-            d.Body.Controls.Add(Theme.Label("Their name", Theme.Text, Theme.Ink, 0)); d.Body.Controls.Add(n); d.Body.Controls.Add(Theme.Label("A temporary password, at least " + Vault.MinPassword + " characters. They have to choose their own when they first sign in.", Theme.Text, Theme.Ink, Theme.S(420))); d.Body.Controls.Add(p); d.Body.Controls.Add(a);
+            d.Body.Controls.Add(Theme.Label("Their name", Theme.Text, Theme.Ink, 0)); d.Body.Controls.Add(n); d.Body.Controls.Add(Theme.Label("A temporary password, at least " + Passwords.Shortest + " characters. They have to choose their own when they first sign in.", Theme.Text, Theme.Ink, Theme.S(420))); d.Body.Controls.Add(p); d.Body.Controls.Add(a);
             d.Add("Add", true, DialogResult.OK); d.Add("Cancel", false, DialogResult.Cancel); d.ActiveControl = n; if (d.ShowDialog(this) != DialogResult.OK) return; name = n.Text; password = p.Text; admin = a.Checked;
         }
         if (!LibraryPanel.Confirm(this, vault)) return;

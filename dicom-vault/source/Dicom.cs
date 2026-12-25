@@ -419,12 +419,9 @@ static class Anonymizer
     static string NewUid(string old, string salt)
     {
         if (old.Trim('\0', ' ') == "") return "";
-        using (var mac = new System.Security.Cryptography.HMACSHA256(Encoding.UTF8.GetBytes(salt)))
-        {
-            var hash = mac.ComputeHash(Encoding.ASCII.GetBytes(old));
-            var number = new byte[17];
-            Buffer.BlockCopy(hash, 0, number, 0, 16);
-            return "2.25." + new System.Numerics.BigInteger(number);
-        }
+        var hash = Crypto.Mac(Encoding.UTF8.GetBytes(salt), Encoding.ASCII.GetBytes(old));
+        var number = new byte[17];
+        Buffer.BlockCopy(hash, 0, number, 0, 16);
+        return "2.25." + new System.Numerics.BigInteger(number);
     }
 }

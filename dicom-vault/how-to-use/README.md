@@ -10,7 +10,7 @@
 
 ## 1. Create your vault
 
-Open the app, type your name and choose a password of at least 12 characters. You are the vault's administrator. The app then shows a **recovery key** once. Write it on paper and keep it away from the computer.
+Open the app, type your name and choose a password of at least 15 characters. Four or five random words work well. Common words, dates and keyboard patterns are refused. You are the vault's administrator. The app then shows a **recovery key** once. Write it on paper and keep it away from the computer.
 
 If an administrator forgets their password, click **Use the recovery key** on the sign-in screen to choose a new one. The key works once, and you get a new one to write down.
 
@@ -79,6 +79,7 @@ A line that starts with **WARNING** means part of the log is missing or was chan
 
 ## 6. Lock, back up and restore
 
+- **After 5 wrong passwords in a row** you have to wait, from 5 seconds up to 5 minutes. Restarting the app doesn't skip the wait.
 - **Ctrl+L** locks at once. The vault also locks after 10 minutes without use, and when Windows locks or sleeps. An administrator can change the time in **Vault settings**.
 - **Vault settings → Back up the vault** makes an encrypted copy and compares every file with the vault. Use another drive. Backing up again to the same folder adds what's new, repairs damage and removes what you deleted. The library reminds you after 7 days.
 - **Make a new backup after changing a password or removing someone.** Older backups still open with the old passwords.

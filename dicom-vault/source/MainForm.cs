@@ -12,7 +12,7 @@ using Microsoft.Win32;
 class LockPanel : Panel
 {
     enum Mode { Create, SignIn, Upgrade, Recover, ChooseOwn }
-    readonly Action<Vault> opened; readonly FlowLayoutPanel card = Theme.Flow(true); public string Folder; int wrong; DateTime waitUntil = DateTime.MinValue; Mode mode; string temporary = "", typedName = "";
+    readonly Action<Vault> opened; readonly FlowLayoutPanel card = Theme.Flow(true); public string Folder; Mode mode; string temporary = "", typedName = "";
     public TextBox NameBox, Key, First, Second; Label message; static string lastName = "";
     public string Message { get { return message.Text; } }
 
@@ -47,7 +47,7 @@ class LockPanel : Panel
         card.Controls.Add(Theme.Label("Folder: " + Folder, Theme.Small, Theme.Muted, w));
         if (mode != Mode.ChooseOwn) { NameBox = Ask(mode == Mode.Recover ? "Administrator's name" : "Your name", false, w); NameBox.MaxLength = 64; NameBox.Text = LikelyName(); }
         if (mode == Mode.Recover) Key = Ask("Recovery key", false, w);
-        First = Ask(fresh ? (mode == Mode.Create ? "Password" : "New password") + ", at least " + Vault.MinPassword + " characters" : "Password", true, w);
+        First = Ask(fresh ? (mode == Mode.Create ? "Password" : "New password") + ", at least " + Passwords.Shortest + " characters" : "Password", true, w);
         if (fresh) Second = Ask("Type it again", true, w);
         message = Theme.Label(note, Theme.Text, Theme.Warn, w); card.Controls.Add(message);
         var row = Theme.Flow(false); row.MaximumSize = new Size(w, 0); row.Controls.Add(Theme.Button(mode == Mode.Create ? "Create vault" : mode == Mode.Upgrade ? "Upgrade" : mode == Mode.SignIn ? "Sign in" : "Set password", true, Go));
@@ -86,8 +86,7 @@ class LockPanel : Panel
     {
         string name = NameBox == null ? typedName : NameBox.Text, secret = First.Text, key = Key == null ? "" : Key.Text, made = null; Vault v = null; Exception error;
         if (NameBox != null) { string p = Vault.NameProblem(name); if (p != "") { message.Text = p; NameBox.Focus(); return; } }
-        if (Second != null) { string p = Vault.PasswordProblem(secret); if (p == "" && Second.Text != secret) p = "The two passwords are different."; if (p != "") { message.Text = p; return; } }
-        if (mode != Mode.Create && DateTime.UtcNow < waitUntil) { message.Text = "Too many wrong tries. Wait " + Math.Ceiling((waitUntil - DateTime.UtcNow).TotalSeconds) + " seconds."; return; }
+        if (Second != null) { string p = Passwords.Problem(secret, name); if (p == "" && Second.Text != secret) p = "The two passwords are different."; if (p != "") { message.Text = p; return; } }
         if (secret == "") return;
         if (mode == Mode.Create) error = Busy.Run(FindForm(), "Creating your vault", (say, stop) => v = Vault.Create(Folder, name, secret, out made));
         else if (mode == Mode.Upgrade) error = Busy.Run(FindForm(), "Upgrading your vault", (say, stop) => v = Vault.Upgrade(Folder, name, secret, out made));
@@ -97,7 +96,7 @@ class LockPanel : Panel
         if (error == null && v == null) { temporary = secret; typedName = name; Show(Mode.ChooseOwn, ""); return; }   // nothing is open until they have their own password
         First.Text = ""; if (Second != null) Second.Text = "";
         if (error == null) { lastName = v.Me.Name; temporary = ""; if (made != null) ShowRecovery(FindForm(), made); opened(v); return; }
-        if (IsWrong(error)) { wrong++; if (wrong >= 5) waitUntil = DateTime.UtcNow.AddSeconds(Math.Min(300, 5 * Math.Pow(2, wrong - 5))); message.Text = mode == Mode.Recover ? "That recovery key did not work." : "Wrong name or password. Check Caps Lock. If you're sure they're right, vault.key may be damaged."; }
+        if (IsWrong(error)) message.Text = mode == Mode.Recover ? "That recovery key did not work." : "Wrong name or password. Check Caps Lock. If you're sure they're right, vault.key may be damaged.";
         else message.Text = error.Message;
         First.Focus();
     }

@@ -15,12 +15,12 @@ class Item
     public int SeriesNumber, InstanceNumber, Frames, Rows, Columns;
     public long Size;
     public bool IsDicom;
-    public byte[] Key;   // the file's own key, so it can be read even if the start of the file is lost
+    public SafeKey Key;   // the file's own key, so it can be read even if the start of the file is lost
 
     public void Write(BinaryWriter w)
     {
         foreach (var s in new[] { Id, Name, Hash, PatientId, Patient, Birth, Sex, StudyUid, StudyDate, StudyTime, StudyText, Accession, SeriesUid, SeriesText, Modality, SopUid, Syntax, Added, BodyPart, Referrer }) w.Write(s ?? "");
-        w.Write(SeriesNumber); w.Write(InstanceNumber); w.Write(Frames); w.Write(Rows); w.Write(Columns); w.Write(Size); w.Write(IsDicom); w.Write(Key == null ? 0 : Key.Length); if (Key != null) w.Write(Key);
+        w.Write(SeriesNumber); w.Write(InstanceNumber); w.Write(Frames); w.Write(Rows); w.Write(Columns); w.Write(Size); w.Write(IsDicom); w.Write(Key == null ? 0 : Key.Size); if (Key != null) Key.Use(b => w.Write(b));
     }
 
     public static Item Read(BinaryReader r, int version)
@@ -30,7 +30,7 @@ class Item
         i.StudyUid = r.ReadString(); i.StudyDate = r.ReadString(); i.StudyTime = r.ReadString(); i.StudyText = r.ReadString(); i.Accession = r.ReadString();
         i.SeriesUid = r.ReadString(); i.SeriesText = r.ReadString(); i.Modality = r.ReadString(); i.SopUid = r.ReadString(); i.Syntax = r.ReadString(); i.Added = r.ReadString(); i.BodyPart = r.ReadString(); i.Referrer = r.ReadString();
         i.SeriesNumber = r.ReadInt32(); i.InstanceNumber = r.ReadInt32(); i.Frames = r.ReadInt32(); i.Rows = r.ReadInt32(); i.Columns = r.ReadInt32(); i.Size = r.ReadInt64(); i.IsDicom = r.ReadBoolean();
-        if (version > 1) { int n = r.ReadInt32(); if (n == Crypto.KeySize) i.Key = r.ReadBytes(n); else if (n != 0) throw new IOException("The index is damaged."); }
+        if (version > 1) { int n = r.ReadInt32(); if (n == Crypto.KeySize) i.Key = SafeKey.From(r.ReadBytes(n)); else if (n != 0) throw new IOException("The index is damaged."); }
         return i;
     }
 }
@@ -41,12 +41,13 @@ class Item
 //   audit.dat    encrypted activity log; each entry is chained to the one before it
 //   audit.head   encrypted position of the last log entry, so a shortened log is noticed
 //   failed.dat   wrong passwords since the last sign-in; anyone can add to it, only the vault can read it
+//   tries.dat    how many sign-ins in a row have failed, so the wait goes on after the app is restarted
 //   files\*.bin  one encrypted file each, with a random name and its own random key
 class Vault : IDisposable
 {
     // ===================== VARIABLES =====================
     public const int Iterations = 600000;
-    public const int MinPassword = 12;
+    const int FreeTries = 5, LongestWait = 300;   // after 5 wrong sign-ins in a row, a wait of 5 seconds that doubles up to 5 minutes
     const int Chunk = 1 << 20;
     // =====================================================
 
@@ -58,7 +59,7 @@ class Vault : IDisposable
     public readonly Dictionary<string, string> Extra = new Dictionary<string, string>();   // notes, measurements, key images, settings
     public string Warning = "";
     readonly object gate = new object();
-    byte[] master, indexKey, fileKey, auditKey, lastAudit = new byte[16];
+    SafeKey master, indexKey, fileKey, auditKey; byte[] lastAudit = new byte[16];
     int auditCount, seenOutside;
     FileStream hold;
     KeyFile keys;
@@ -79,17 +80,6 @@ class Vault : IDisposable
 
     public static bool Exists(string folder) { return File.Exists(Path.Combine(folder, "vault.key")); }
 
-    // Empty when the password is acceptable, otherwise the reason it is not
-    public static string PasswordProblem(string password)
-    {
-        if (password.Length < MinPassword) return "Use at least " + MinPassword + " characters. A few random words work well.";
-        if (password.Distinct().Count() < 6) return "That password repeats itself too much.";
-        string low = password.ToLowerInvariant();
-        foreach (var weak in new[] { "password", "123456", "qwerty", "letmein", "abcdef", "111111" })
-            if (low.Contains(weak) && password.Length - weak.Length < 10) return "That password is too easy to guess.";
-        return "";
-    }
-
     public static string NameProblem(string name)
     {
         name = KeyFile.Clean(name);
@@ -98,7 +88,7 @@ class Vault : IDisposable
 
     public static Vault Create(string folder, string name, string password, out string recoveryKey)
     {
-        string problem = NameProblem(name); if (problem == "") problem = PasswordProblem(password);
+        string problem = NameProblem(name); if (problem == "") problem = Passwords.Problem(password, name);
         if (problem != "") throw new ArgumentException(problem);
         if (Exists(folder)) throw new IOException("There is already a vault in this folder.");
         if (Directory.Exists(folder) && Directory.EnumerateFileSystemEntries(folder).Any()) throw new IOException("Choose an empty or new folder.");
@@ -109,7 +99,7 @@ class Vault : IDisposable
         v.Hold();
         try
         {
-            v.SetMaster(Crypto.Random(Crypto.KeySize));
+            v.SetMaster(SafeKey.Random());
             recoveryKey = v.FirstPerson(name, password);
             v.Save();
             v.keys.Save(folder, v.master);
@@ -152,8 +142,8 @@ class Vault : IDisposable
         v.Hold();
         try
         {
-            v.keys = KeyFile.Load(folder); var slot = v.keys.Find(name);
-            if (slot == null) { Crypto.Wipe(Crypto.Stretch(password, new byte[32], Iterations)); v.Failed("(unknown name)", "password"); throw new TamperedException(); }   // takes as long as a wrong password
+            v.keys = KeyFile.Load(folder); v.CountTry(); var slot = v.keys.Find(name);
+            if (slot == null) { Crypto.Stretch(password, new byte[32], Iterations).Dispose(); v.Failed("(unknown name)", "password"); throw new TamperedException(); }   // takes as long as a wrong password
             v.Unlock(slot, password, "password");
             v.Start(null);
             v.Audit(v.Me.MustChange ? "Signed in with a temporary password" : "Signed in");
@@ -165,13 +155,13 @@ class Vault : IDisposable
     // The recovery key gives an administrator a new password. It works once: a new recovery key replaces it.
     public static Vault Recover(string folder, string recoveryKey, string name, string newPassword, out string newRecovery)
     {
-        string problem = PasswordProblem(newPassword); if (problem != "") throw new ArgumentException(problem);
+        string problem = Passwords.Problem(newPassword, name); if (problem != "") throw new ArgumentException(problem);
         if (NeedsUpgrade(folder)) return UpgradeWith(folder, recoveryKey, true, name, newPassword, out newRecovery);
         var v = new Vault(folder);
         v.Hold();
         try
         {
-            v.keys = KeyFile.Load(folder); var slot = v.keys.RecoverySlot; if (slot == null) throw new TamperedException();
+            v.keys = KeyFile.Load(folder); v.CountTry(); var slot = v.keys.RecoverySlot; if (slot == null) throw new TamperedException();
             v.Unlock(slot, Crypto.CleanRecoveryKey(recoveryKey), "recovery key");
             var who = v.keys.Find(name); var person = who == null ? null : v.keys.People.FirstOrDefault(p => p.Id.SequenceEqual(who.Id));
             if (person == null || !person.Admin) throw new ArgumentException("The recovery key is right, but that is not an administrator of this vault. Administrators: " + string.Join(", ", v.keys.People.Where(p => p.Admin).Select(p => p.Name).ToArray()) + ".");
@@ -194,7 +184,7 @@ class Vault : IDisposable
         v.Hold();
         try
         {
-            v.SetMaster(KeyFile.UnlockOld(folder, secret, recovery)); newRecovery = v.FirstPerson(name, password);
+            v.CountTry(); v.SetMaster(KeyFile.UnlockOld(folder, secret, recovery)); newRecovery = v.FirstPerson(name, password);
             v.oldFormat = true; v.Start(null); v.oldFormat = false;
             v.Audit("Vault upgraded from version 1.0" + (recovery ? " with the recovery key" : ""));
             v.Change(() => { });
@@ -210,10 +200,21 @@ class Vault : IDisposable
         Me = keys.People.First(p => p.Id.SequenceEqual(slot.Id));
     }
 
+    // Counted before the password is checked, so closing the app half way doesn't give a free try. A good sign-in starts from zero again.
+    // Someone who can change the vault folder can remove this file, so it slows down guessing in the app, not guessing on a stolen copy.
+    void CountTry()
+    {
+        string path = PathOf("tries.dat"); int tries = 0; var last = DateTime.MinValue; var now = DateTime.UtcNow;
+        if (File.Exists(path)) { var b = File.ReadAllBytes(path); if (b.Length == 12) { tries = Math.Max(0, BitConverter.ToInt32(b, 0)); last = new DateTime(Math.Max(0, Math.Min(DateTime.MaxValue.Ticks, BitConverter.ToInt64(b, 4))), DateTimeKind.Utc); } }
+        double wait = tries < FreeTries ? 0 : Math.Min(LongestWait, 5 * Math.Pow(2, Math.Min(20, tries - FreeTries))), left = Math.Min(wait, wait - (now - last).TotalSeconds);   // never longer than the wait itself, if the clock was changed
+        if (left > 0) throw new WaitException((int)Math.Ceiling(left));
+        WriteSafely(path, KeyFile.Join(BitConverter.GetBytes(tries == int.MaxValue ? tries : tries + 1), BitConverter.GetBytes(now.Ticks)), false);
+    }
+
     // Everything that happens after the master key is known
     void Start(Action<int, int> progress)
     {
-        byte[] old = keys.OldMaster;
+        SafeKey old = keys.OldMaster;
         Load(old); LoadAudit(old);
         if (old != null) FinishRekey(old);   // a change of password or people was interrupted
         FinishDeletes();
@@ -221,6 +222,7 @@ class Vault : IDisposable
         if (File.Exists(PathOf("incomplete.txt"))) { MendAll(); File.Delete(PathOf("incomplete.txt")); Audit("WARNING: this copy came from a backup that was interrupted"); Warning = (Warning + " This copy came from a backup that was interrupted, so the newest files may be missing.").Trim(); }
         if (File.Exists(PathOf("restored.txt"))) { Restored = true; MendAll(); File.Delete(PathOf("restored.txt")); Audit("Vault restored from a backup"); }
         TakeFailed();
+        if (File.Exists(PathOf("tries.dat"))) File.Delete(PathOf("tries.dat"));
     }
 
     // Stops two copies of the app from changing the vault at once
@@ -230,9 +232,9 @@ class Vault : IDisposable
         catch (IOException) { throw new IOException("This vault is already open in another window."); }
     }
 
-    void SetMaster(byte[] key)
+    void SetMaster(SafeKey key)
     {
-        foreach (var k in new[] { master, indexKey, fileKey, auditKey }) if (k != key) Crypto.Wipe(k);
+        foreach (var k in new[] { master, indexKey, fileKey, auditKey }) if (k != null && k != key) k.Dispose();
         master = key;
         indexKey = Crypto.SubKey(key, "index"); fileKey = Crypto.SubKey(key, "files"); auditKey = Crypto.SubKey(key, "audit");
     }
@@ -243,13 +245,13 @@ class Vault : IDisposable
     public bool IsAdmin { get { return Me != null && Me.Admin && !Me.MustChange; } }
     void AdminOnly() { if (!IsAdmin) throw new UnauthorizedAccessException("Only an administrator of this vault can do that."); }
     Person Find(string key) { var p = keys.People.FirstOrDefault(x => !x.Recovery && x.Key == key); if (p == null) throw new ArgumentException("That person is no longer in the list."); return p; }
-    static void Good(string password) { string problem = PasswordProblem(password); if (problem != "") throw new ArgumentException(problem); }
+    static void Good(string password, string name) { string problem = Passwords.Problem(password, name); if (problem != "") throw new ArgumentException(problem); }
 
     public bool CheckPassword(string password) { var s = keys.Find(Me.Name); return s != null && keys.Fits(s, password); }
 
     public void ChangePassword(string password)
     {
-        Good(password); if (CheckPassword(password)) throw new ArgumentException("That is the password you have now. Choose a different one.");
+        Good(password, Me.Name); if (CheckPassword(password)) throw new ArgumentException("That is the password you have now. Choose a different one.");
         Change(() => { Me.MustChange = false; keys.SetSecret(Me, password); }); Audit("Own password changed");
     }
 
@@ -261,7 +263,7 @@ class Vault : IDisposable
     // The password an administrator sets is temporary: the person has to choose their own at the first sign-in
     public void AddPerson(string name, string password, bool admin)
     {
-        AdminOnly(); name = KeyFile.Clean(name); string problem = NameProblem(name); if (problem != "") throw new ArgumentException(problem); Good(password);
+        AdminOnly(); name = KeyFile.Clean(name); string problem = NameProblem(name); if (problem != "") throw new ArgumentException(problem); Good(password, name);
         if (keys.Find(name) != null) throw new ArgumentException("There is already someone with that name.");
         var p = new Person { Name = name, Admin = admin, MustChange = true, Added = Now() }; var before = keys.Snapshot();
         try { keys.SetSecret(p, password); keys.Save(Folder, master); } catch { keys.Restore(before); throw; }
@@ -270,7 +272,7 @@ class Vault : IDisposable
 
     public void ResetPerson(string key, string password)
     {
-        AdminOnly(); Good(password); var p = Find(key); if (p == Me) throw new ArgumentException("Use Change my password for yourself.");
+        AdminOnly(); var p = Find(key); Good(password, p.Name); if (p == Me) throw new ArgumentException("Use Change my password for yourself.");
         Change(() => { p.MustChange = true; keys.SetSecret(p, password); }); Audit("Gave " + p.Name + " a new temporary password");
     }
 
@@ -296,9 +298,9 @@ class Vault : IDisposable
         lock (gate)
         {
             FillKeys(null);
-            var old = (byte[])master.Clone(); var fresh = Crypto.Random(Crypto.KeySize);
+            var old = master.Copy(); var fresh = SafeKey.Random();
             keys.OldMaster = old; Step("before the key file");
-            try { keys.Save(Folder, fresh); } catch { keys.OldMaster = null; Crypto.Wipe(fresh); throw; }
+            try { keys.Save(Folder, fresh); } catch { keys.OldMaster = null; fresh.Dispose(); throw; }
             SetMaster(fresh);
             try { FinishRekey(old); }
             catch (Exception e) { Dispose(); if (!(e is IOException || e is UnauthorizedAccessException)) throw; throw new IOException("The change was saved, but the vault could not be brought fully up to date: " + e.Message + " Sign in again to finish it."); }
@@ -314,14 +316,14 @@ class Vault : IDisposable
     }
     public bool Closed { get { return master == null; } }
 
-    void FillKeys(byte[] old)
+    void FillKeys(SafeKey old)
     {
         foreach (var i in Items) if (i.Key == null) try { i.Key = HeaderKey(FileOf(i), i.Id, fileKey) ?? (old == null ? null : HeaderKey(FileOf(i), i.Id, old)); } catch (IOException) { }
     }
 
-    byte[] oldFileKey;   // until every stored file has been brought up to date
+    SafeKey oldFileKey;   // until every stored file has been brought up to date
 
-    void FinishRekey(byte[] old)
+    void FinishRekey(SafeKey old)
     {
         oldFileKey = Crypto.SubKey(old, "files"); Step("after the key file"); FillKeys(oldFileKey);
         RewriteLog(); Step("before the index");
@@ -331,31 +333,31 @@ class Vault : IDisposable
         {
             try
             {
-                string id = Path.GetFileNameWithoutExtension(path); byte[] key = HeaderKey(path, id, fileKey); if (key != null) { Crypto.Wipe(key); continue; }
-                key = HeaderKey(path, id, oldFileKey); if (key == null) { var item = Items.FirstOrDefault(i => i.Id == id); if (item == null || item.Key == null || new FileInfo(path).Length < HeadSize) continue; key = (byte[])item.Key.Clone(); }
-                WriteHeader(path, id, key); Crypto.Wipe(key);
+                string id = Path.GetFileNameWithoutExtension(path); SafeKey key = HeaderKey(path, id, fileKey); if (key != null) { key.Dispose(); continue; }
+                key = HeaderKey(path, id, oldFileKey); if (key == null) { var item = Items.FirstOrDefault(i => i.Id == id); if (item == null || item.Key == null || new FileInfo(path).Length < HeadSize) continue; key = item.Key.Copy(); }
+                using (key) WriteHeader(path, id, key);
             }
             catch (IOException) { left++; }
             catch (UnauthorizedAccessException) { left++; }
             Step("a stored file");
         }
         if (left > 0) { Warning = (Warning + " " + left + " stored file(s) were in use and still have to be brought up to date. That will be tried again at the next sign-in.").Trim(); return; }
-        Step("before the end"); keys.OldMaster = null; keys.Save(Folder, master); Crypto.Wipe(oldFileKey); oldFileKey = null; Crypto.Wipe(old);
+        Step("before the end"); keys.OldMaster = null; keys.Save(Folder, master); var done = oldFileKey; oldFileKey = null; done.Dispose(); old.Dispose();
     }
 
     const int HeadSize = 4 + Crypto.NonceSize + Crypto.KeySize + Crypto.TagSize;
 
     // The file's own key, or null when this key doesn't open it
-    static byte[] HeaderKey(string path, string id, byte[] with)
+    static SafeKey HeaderKey(string path, string id, SafeKey with)
     {
         var head = new byte[HeadSize];
         using (var f = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite)) if (Fill(f, head) != head.Length || !head.Take(4).SequenceEqual(FileMagic)) return null;
-        try { return Crypto.OpenBox(with, head.Skip(4).ToArray(), Encoding.ASCII.GetBytes(id)); } catch (TamperedException) { return null; }
+        try { return Crypto.OpenKey(with, head, 4, Encoding.ASCII.GetBytes(id)); } catch (TamperedException) { return null; }
     }
 
-    void WriteHeader(string path, string id, byte[] key)
+    void WriteHeader(string path, string id, SafeKey key)
     {
-        var head = KeyFile.Join(FileMagic, Crypto.SealBox(fileKey, key, Encoding.ASCII.GetBytes(id)));
+        var head = KeyFile.Join(FileMagic, Crypto.SealKey(fileKey, key, Encoding.ASCII.GetBytes(id)));
         using (var f = new FileStream(path, FileMode.Open, FileAccess.Write, FileShare.Read)) { f.Write(head, 0, head.Length); f.Flush(true); }
     }
 
@@ -363,7 +365,7 @@ class Vault : IDisposable
     bool Mend(Item item)
     {
         if (item.Key == null || !File.Exists(FileOf(item)) || new FileInfo(FileOf(item)).Length < HeadSize) return false;
-        var now = HeaderKey(FileOf(item), item.Id, fileKey); if (now != null) return false;
+        var now = HeaderKey(FileOf(item), item.Id, fileKey); if (now != null) { now.Dispose(); return false; }
         if (!Matches(item, FileOf(item), true)) return false;
         WriteHeader(FileOf(item), item.Id, item.Key); return true;
     }
@@ -374,7 +376,7 @@ class Vault : IDisposable
     {
         try
         {
-            using (var sha = SHA256.Create())
+            using (var sha = Crypto.Sha256())
             using (var s = new CryptoStream(Stream.Null, sha, CryptoStreamMode.Write)) { Read(item, s, path, skipHeader); s.FlushFinalBlock(); return Crypto.Hex(sha.Hash) == item.Hash; }
         }
         catch (TamperedException) { return false; }
@@ -397,7 +399,7 @@ class Vault : IDisposable
         lock (gate)
         {
             if (master == null) throw new ObjectDisposedException("Vault");
-            using (var stream = new MemoryStream())
+            using (var stream = new WipedStream())
             {
                 using (var w = new BinaryWriter(stream, Encoding.UTF8, true))
                 {
@@ -407,9 +409,7 @@ class Vault : IDisposable
                     w.Write(Extra.Count);
                     foreach (var p in Extra) { w.Write(p.Key); w.Write(p.Value); }
                 }
-                var plain = stream.ToArray();
-                WriteSafely(PathOf("index.dat"), Crypto.SealBox(indexKey, plain, IndexTag), true);
-                Crypto.Wipe(plain); Crypto.Wipe(stream.GetBuffer());
+                WriteSafely(PathOf("index.dat"), Crypto.SealBox(indexKey, stream.GetBuffer(), (int)stream.Length, IndexTag), true);
             }
         }
     }
@@ -417,9 +417,9 @@ class Vault : IDisposable
     int expectedAudit;
     byte[] expectedTag;
 
-    void Load(byte[] old)
+    void Load(SafeKey old)
     {
-        byte[] oldIndex = old == null ? null : Crypto.SubKey(old, "index");
+        SafeKey oldIndex = old == null ? null : Crypto.SubKey(old, "index");
         try { LoadIndex(PathOf("index.dat"), oldIndex); }
         catch (Exception e)
         {
@@ -441,10 +441,10 @@ class Vault : IDisposable
     }
 
     // Do these keys belong to what is in the folder?
-    bool Fits(byte[] old)
+    bool Fits(SafeKey old)
     {
-        var tries = new List<byte[]> { fileKey }; if (old != null) tries.Add(Crypto.SubKey(old, "files"));
-        foreach (var path in Directory.GetFiles(PathOf("files"), "*.bin")) foreach (var k in tries) { var key = HeaderKey(path, Path.GetFileNameWithoutExtension(path), k); if (key != null) { Crypto.Wipe(key); return true; } }
+        var tries = new List<SafeKey> { fileKey }; if (old != null) tries.Add(Crypto.SubKey(old, "files"));
+        foreach (var path in Directory.GetFiles(PathOf("files"), "*.bin")) foreach (var k in tries) { var key = HeaderKey(path, Path.GetFileNameWithoutExtension(path), k); if (key != null) { key.Dispose(); return true; } }
         return ReadLog(auditKey).Lines.Count > 0 || (old != null && ReadLog(Crypto.SubKey(old, "audit")).Lines.Count > 0);
     }
 
@@ -460,7 +460,7 @@ class Vault : IDisposable
             var own = HeaderKey(path, id, fileKey); var item = new Item { Id = id, Key = own, Size = inside - chunks * Crypto.TagSize, Added = DateTime.UtcNow.ToString("yyyy-MM-dd HH:mm"), StudyUid = "documents", StudyText = "Documents", Modality = "DOC", Name = "Recovered file " + id.Substring(0, 8) };
             try
             {
-                using (var sha = SHA256.Create())
+                using (var sha = Crypto.Sha256())
                 using (var s = new CryptoStream(Stream.Null, sha, CryptoStreamMode.Write)) { Read(item, s); s.FlushFinalBlock(); item.Hash = Crypto.Hex(sha.Hash); }
                 if (item.Size < 2000000000)
                 {
@@ -485,10 +485,14 @@ class Vault : IDisposable
         Set("deleting", "");
     }
 
-    void LoadIndex(string path, byte[] oldKey)
+    void LoadIndex(string path, SafeKey oldKey)
     {
-        var data = File.ReadAllBytes(path); byte[] plain;
-        try { plain = Crypto.OpenBox(indexKey, data, IndexTag); } catch (TamperedException) { if (oldKey == null) throw; plain = Crypto.OpenBox(oldKey, data, IndexTag); }
+        var data = File.ReadAllBytes(path);
+        try { Crypto.OpenBox(indexKey, data, IndexTag, ReadIndex); } catch (TamperedException) { if (oldKey == null) throw; Crypto.OpenBox(oldKey, data, IndexTag, ReadIndex); }
+    }
+
+    int ReadIndex(byte[] plain)
+    {
         Items.Clear(); Extra.Clear();
         using (var r = new BinaryReader(new MemoryStream(plain), Encoding.UTF8))
         {
@@ -497,7 +501,7 @@ class Vault : IDisposable
             for (int n = r.ReadInt32(); n > 0; n--) Items.Add(Item.Read(r, version));
             for (int n = r.ReadInt32(); n > 0; n--) { string key = r.ReadString(); Extra[key] = r.ReadString(); }
         }
-        Crypto.Wipe(plain);
+        return Items.Count;
     }
 
     public string Get(string key) { string v; lock (gate) return Extra.TryGetValue(key, out v) ? v : ""; }
@@ -541,7 +545,7 @@ class Vault : IDisposable
 
     class LogRead { public List<string> Lines = new List<string>(); public List<byte[]> Tags = new List<byte[]> { new byte[16] }; public long GoodBytes; public bool Clean = true; }
 
-    LogRead ReadLog(byte[] key)
+    LogRead ReadLog(SafeKey key)
     {
         var r = new LogRead(); if (!File.Exists(PathOf("audit.dat"))) return r;
         var data = File.ReadAllBytes(PathOf("audit.dat")); int at = 0;
@@ -570,7 +574,7 @@ class Vault : IDisposable
     void RewriteLog()
     {
         var now = ReadLog(auditKey); List<string> lines = now.Lines;
-        if (lines.Count == 0 && keys.OldMaster != null) { var k = Crypto.SubKey(keys.OldMaster, "audit"); lines = ReadLog(k).Lines; Crypto.Wipe(k); }
+        if (lines.Count == 0 && keys.OldMaster != null) { using (var k = Crypto.SubKey(keys.OldMaster, "audit")) lines = ReadLog(k).Lines; }
         using (var m = new MemoryStream())
         {
             var last = new byte[16]; int n = 0;
@@ -580,9 +584,9 @@ class Vault : IDisposable
         Step("before the log position"); SaveHead();
     }
 
-    void LoadAudit(byte[] old)
+    void LoadAudit(SafeKey old)
     {
-        var r = ReadLog(auditKey); byte[] oldKey = old == null ? null : Crypto.SubKey(old, "audit"); bool changing = old != null;
+        var r = ReadLog(auditKey); SafeKey oldKey = old == null ? null : Crypto.SubKey(old, "audit"); bool changing = old != null;
         if (changing && r.Lines.Count == 0) r = ReadLog(oldKey);
         int count = r.Lines.Count, headCount = -1; byte[] headTag = null;
         try
@@ -624,7 +628,7 @@ class Vault : IDisposable
         try
         {
             string path = PathOf("failed.dat"); if (File.Exists(path) && new FileInfo(path).Length > MostFailed) return;
-            var box = Crypto.SealTo(keys.LogPublic, new byte[0], Encoding.UTF8.GetBytes(Now() + "\t" + name + "\t" + how + "\t" + Environment.UserName + " on " + Environment.MachineName), FailedTag);
+            var box = Crypto.SealTo(keys.LogPublic, null, Encoding.UTF8.GetBytes(Now() + "\t" + name + "\t" + how + "\t" + Environment.UserName + " on " + Environment.MachineName), FailedTag);
             using (var f = new FileStream(path, FileMode.Append, FileAccess.Write)) { f.Write(BitConverter.GetBytes(box.Length), 0, 4); f.Write(box, 0, box.Length); f.Flush(true); }
         }
         catch (Exception e) { if (!(e is IOException || e is UnauthorizedAccessException || e is CryptographicException)) throw; }   // the wrong password is refused either way
@@ -641,7 +645,7 @@ class Vault : IDisposable
                 while (at < data.Length)
                 {
                     int size = at + 4 <= data.Length ? BitConverter.ToInt32(data, at) : -1; if (size < 1 || size > data.Length - at - 4) { odd = true; break; }
-                    try { var p = Encoding.UTF8.GetString(Crypto.OpenWith(keys.LogPrivate, new byte[0], data.Skip(at + 4).Take(size).ToArray(), FailedTag)).Split('\t'); Append(new LogEntry { Time = p[0], Person = p[1], Action = "FAILED sign-in: wrong " + p[2], Windows = p[3] }.ToString()); found++; }
+                    try { var p = Crypto.OpenWith(keys.LogPrivate, null, KeyFile.Part(data, at + 4, size), FailedTag, b => Encoding.UTF8.GetString(b)).Split('\t'); Append(new LogEntry { Time = p[0], Person = p[1], Action = "FAILED sign-in: wrong " + p[2], Windows = p[3] }.ToString()); found++; }
                     catch (TamperedException) { odd = true; }
                     at += 4 + size;
                 }
@@ -669,15 +673,15 @@ class Vault : IDisposable
         item.Id = Guid.NewGuid().ToString("N");
         item.Added = DateTime.UtcNow.ToString("yyyy-MM-dd HH:mm");
         string path = FileOf(item);
-        var key = Crypto.Random(Crypto.KeySize); item.Key = (byte[])key.Clone();
+        var key = SafeKey.Random(); item.Key = key;
         byte[] buffer = new byte[Chunk], next = new byte[Chunk], sealedChunk = new byte[Chunk + Crypto.TagSize];
         try
         {
-            using (var sha = SHA256.Create())
+            using (var sha = Crypto.Sha256())
             using (var f = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None))
             {
                 f.Write(FileMagic, 0, 4);
-                var wrapped = Crypto.SealBox(fileKey, key, Encoding.ASCII.GetBytes(item.Id));
+                var wrapped = Crypto.SealKey(fileKey, key, Encoding.ASCII.GetBytes(item.Id));
                 f.Write(wrapped, 0, wrapped.Length);
                 int have = Fill(source, buffer);
                 long number = 0, total = 0;
@@ -698,7 +702,7 @@ class Vault : IDisposable
             }
         }
         catch { try { File.Delete(path); } catch (IOException) { } throw; }
-        finally { Crypto.Wipe(key); Crypto.Wipe(buffer); Crypto.Wipe(next); }
+        finally { Crypto.Wipe(buffer); Crypto.Wipe(next); }
         lock (gate) Items.Add(item);
     }
 
@@ -714,21 +718,21 @@ class Vault : IDisposable
 
     void Read(Item item, Stream target, string path, bool skipHeader)
     {
-        byte[] wrapKey = fileKey;
+        SafeKey wrapKey = fileKey, key = null, own = null;
         if (wrapKey == null) throw new ObjectDisposedException("Vault");
-        byte[] key = null, sealedChunk = new byte[Chunk + Crypto.TagSize], plain = new byte[Chunk];
+        byte[] sealedChunk = new byte[Chunk + Crypto.TagSize], plain = new byte[Chunk];
         try
         {
             using (var f = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 16))
             {
                 var head = new byte[4 + Crypto.NonceSize + Crypto.KeySize + Crypto.TagSize];
                 if (Fill(f, head) != head.Length || !head.Take(4).SequenceEqual(FileMagic)) throw new TamperedException();
-                if (skipHeader) key = (byte[])item.Key.Clone();
+                if (skipHeader) key = item.Key;
                 else
                 {
-                    try { key = Crypto.OpenBox(wrapKey, head.Skip(4).ToArray(), Encoding.ASCII.GetBytes(item.Id)); }
-                    catch (TamperedException) { var older = oldFileKey; if (older == null) throw; key = Crypto.OpenBox(older, head.Skip(4).ToArray(), Encoding.ASCII.GetBytes(item.Id)); }
-                    if (item.Key != null && !key.SequenceEqual(item.Key)) throw new TamperedException();
+                    try { own = Crypto.OpenKey(wrapKey, head, 4, Encoding.ASCII.GetBytes(item.Id)); }
+                    catch (TamperedException) { var older = oldFileKey; if (older == null) throw; own = Crypto.OpenKey(older, head, 4, Encoding.ASCII.GetBytes(item.Id)); }
+                    key = own; if (item.Key != null && !key.Same(item.Key)) throw new TamperedException();
                 }
                 long number = 0, total = 0;
                 while (true)
@@ -744,7 +748,7 @@ class Vault : IDisposable
                 if (total != item.Size) throw new TamperedException();
             }
         }
-        finally { Crypto.Wipe(key); Crypto.Wipe(plain); }
+        finally { if (own != null) own.Dispose(); Crypto.Wipe(plain); }
     }
 
     public byte[] Read(Item item)
@@ -876,7 +880,7 @@ class Vault : IDisposable
 
     static bool SameFile(string a, string b)
     {
-        using (var sha = SHA256.Create())
+        using (var sha = Crypto.Sha256())
         using (var x = File.OpenRead(a))
         using (var y = File.OpenRead(b)) return sha.ComputeHash(x).SequenceEqual(sha.ComputeHash(y));
     }
@@ -885,10 +889,10 @@ class Vault : IDisposable
     {
         lock (gate)
         {
-            foreach (var k in new[] { master, indexKey, fileKey, auditKey }) Crypto.Wipe(k);
-            master = indexKey = fileKey = auditKey = null; Me = null;
-            foreach (var i in Items) Crypto.Wipe(i.Key);
-            if (keys != null) { foreach (var p in keys.People) Crypto.Wipe(p.Shared); Crypto.Wipe(keys.LogPrivate); Crypto.Wipe(keys.OldMaster); }
+            var all = new List<SafeKey> { master, indexKey, fileKey, auditKey, oldFileKey }; all.AddRange(Items.Select(i => i.Key));
+            master = indexKey = fileKey = auditKey = oldFileKey = null; Me = null;
+            if (keys != null) { all.AddRange(keys.People.Select(p => p.Shared)); all.Add(keys.LogPrivate); all.Add(keys.OldMaster); }
+            foreach (var k in all) if (k != null) k.Dispose();
             Items.Clear(); Extra.Clear();
         }
         if (hold != null) { hold.Dispose(); hold = null; }
@@ -928,4 +932,10 @@ static class Outside
         catch (Exception e) { if (!(e is System.Diagnostics.Eventing.Reader.EventLogException || e is UnauthorizedAccessException)) throw; }   // the check is extra: without it the vault still opens
         return most;
     }
+}
+
+// Too many wrong sign-ins in a row
+class WaitException : Exception
+{
+    public WaitException(int seconds) : base("Too many wrong tries. Wait " + (seconds < 120 ? seconds + " seconds." : (seconds + 59) / 60 + " minutes.")) { }
 }

@@ -3,7 +3,7 @@ using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 
-// All encryption goes through Windows' own cryptography library (CNG). Nothing here is home-made.
+// All encryption, hashing and random numbers come from Windows' own cryptography library (CNG). Nothing here is home-made.
 static unsafe class Crypto
 {
     public const int KeySize = 32, NonceSize = 12, TagSize = 16;
@@ -27,8 +27,24 @@ static unsafe class Crypto
     [DllImport("bcrypt.dll")] static extern int BCryptDecrypt(IntPtr key, byte* input, int inputSize, ref AuthInfo info, IntPtr iv, int ivSize, byte* output, int outputSize, out int done, int flags);
     [DllImport("bcrypt.dll")] static extern int BCryptDeriveKeyPBKDF2(IntPtr prf, byte* password, int passwordSize, byte* salt, int saltSize, ulong iterations, byte* output, int outputSize, int flags);
 
-    static readonly IntPtr Aes = Open("AES", 0), Sha512Hmac = Open("SHA512", 8);
-    static readonly RandomNumberGenerator Rng = RandomNumberGenerator.Create();
+    [DllImport("bcrypt.dll")] static extern int BCryptCreateHash(IntPtr alg, out IntPtr hash, IntPtr obj, int objSize, byte* secret, int secretSize, int flags);
+    [DllImport("bcrypt.dll")] static extern int BCryptHashData(IntPtr hash, byte* data, int size, int flags);
+    [DllImport("bcrypt.dll")] static extern int BCryptFinishHash(IntPtr hash, byte* output, int size, int flags);
+    [DllImport("bcrypt.dll")] static extern int BCryptDestroyHash(IntPtr hash);
+    [DllImport("bcrypt.dll")] static extern int BCryptGenRandom(IntPtr alg, byte* output, int size, int flags);
+
+    [DllImport("bcrypt.dll")] static extern int BCryptGenerateKeyPair(IntPtr alg, out IntPtr key, int bits, int flags);
+    [DllImport("bcrypt.dll")] static extern int BCryptFinalizeKeyPair(IntPtr key, int flags);
+    [DllImport("bcrypt.dll", CharSet = CharSet.Unicode)] static extern int BCryptExportKey(IntPtr key, IntPtr with, string type, byte* output, int outputSize, out int done, int flags);
+    [DllImport("bcrypt.dll", CharSet = CharSet.Unicode)] static extern int BCryptImportKeyPair(IntPtr alg, IntPtr with, string type, out IntPtr key, byte* input, int inputSize, int flags);
+    [DllImport("bcrypt.dll")] static extern int BCryptSecretAgreement(IntPtr own, IntPtr other, out IntPtr agreed, int flags);
+    [DllImport("bcrypt.dll")] static extern int BCryptDestroySecret(IntPtr agreed);
+    [DllImport("bcrypt.dll", CharSet = CharSet.Unicode)] static extern int BCryptDeriveKey(IntPtr agreed, string method, Parts* parts, byte* output, int outputSize, out int done, int flags);
+
+    [StructLayout(LayoutKind.Sequential)] struct Part { public int Size, Type; public void* Data; }
+    [StructLayout(LayoutKind.Sequential)] struct Parts { public int Version, Count; public Part* All; }
+
+    static readonly IntPtr Ecdh = Open("ECDH_P384", 0), Aes = Open("AES", 0), Sha512Hmac = Open("SHA512", 8), Sha256Hmac = Open("SHA256", 8);
 
     static IntPtr Open(string id, int flags)
     {
@@ -43,42 +59,50 @@ static unsafe class Crypto
         if (status != 0) throw new CryptographicException("Windows cryptography error 0x" + status.ToString("X8"));
     }
 
-    public static byte[] Random(int size) { var b = new byte[size]; Rng.GetBytes(b); return b; }
+    public static byte[] Random(int size) { var b = new byte[size]; fixed (byte* p = b) Random(p, size); return b; }
+    public static void Random(byte* to, int size) { Check(BCryptGenRandom(IntPtr.Zero, to, size, 2)); }   // 2 = the random numbers Windows itself uses
 
     public static void Wipe(byte[] data) { if (data != null) Array.Clear(data, 0, data.Length); }
+    public static void Wipe(byte* data, int size) { for (int n = 0; n < size; n++) System.Threading.Volatile.Write(ref data[n], 0); }   // never skipped by the compiler
 
     // AES-256-GCM. Output is written at outAt and is followed by the 16-byte tag.
-    public static void Seal(byte[] key, byte[] nonce, byte[] aad, byte[] input, int at, int size, byte[] output, int outAt)
+    public static void Seal(SafeKey key, byte[] nonce, byte[] aad, byte[] input, int at, int size, byte[] output, int outAt)
     {
         Run(true, key, nonce, aad, input, at, size, output, outAt, output, outAt + size);
     }
 
     // Input is ciphertext followed by its tag. Throws if a single bit was changed.
-    public static void Open(byte[] key, byte[] nonce, byte[] aad, byte[] input, int at, int size, byte[] output, int outAt)
+    public static void Open(SafeKey key, byte[] nonce, byte[] aad, byte[] input, int at, int size, byte[] output, int outAt)
     {
         Run(false, key, nonce, aad, input, at, size, output, outAt, input, at + size);
     }
 
-    static void Run(bool seal, byte[] key, byte[] nonce, byte[] aad, byte[] input, int at, int size, byte[] output, int outAt, byte[] tag, int tagAt)
+    static void Run(bool seal, SafeKey key, byte[] nonce, byte[] aad, byte[] input, int at, int size, byte[] output, int outAt, byte[] tag, int tagAt)
     {
-        if (key == null || key.Length != KeySize || nonce.Length != NonceSize) throw new CryptographicException("Bad key or nonce size.");
+        if (nonce.Length != NonceSize) throw new CryptographicException("Bad nonce size.");
         if (size < 0 || at < 0 || outAt < 0 || at > input.Length - size || outAt > output.Length - size || tagAt > tag.Length - TagSize) throw new CryptographicException("Bad buffer size.");
+        fixed (byte* n = nonce, i = input, o = output, t = tag) Run(seal, key, n, aad, i + at, size, o + outAt, t + tagAt);
+    }
+
+    static void Run(bool seal, SafeKey key, byte* nonce, byte[] aad, byte* input, int size, byte* output, byte* tag)
+    {
+        if (key == null || key.Size != KeySize) throw new CryptographicException("Bad key size.");
         if (aad == null) aad = new byte[0];
-        IntPtr handle;
-        fixed (byte* k = key) Check(BCryptGenerateSymmetricKey(Aes, out handle, IntPtr.Zero, 0, k, KeySize, 0));
+        IntPtr handle; byte* k = stackalloc byte[KeySize];
+        try { key.CopyTo(k, KeySize); Check(BCryptGenerateSymmetricKey(Aes, out handle, IntPtr.Zero, 0, k, KeySize, 0)); } finally { Wipe(k, KeySize); }
         try
         {
-            fixed (byte* n = nonce, a = aad, i = input, o = output, t = tag)
+            fixed (byte* a = aad)
             {
                 var info = new AuthInfo();
                 info.cbSize = Marshal.SizeOf(typeof(AuthInfo)); info.dwInfoVersion = 1;
-                info.pbNonce = n; info.cbNonce = NonceSize;
+                info.pbNonce = nonce; info.cbNonce = NonceSize;
                 info.pbAuthData = a; info.cbAuthData = aad.Length;
-                info.pbTag = t + tagAt; info.cbTag = TagSize;
+                info.pbTag = tag; info.cbTag = TagSize;
                 int done;
                 int status = seal
-                    ? BCryptEncrypt(handle, i + at, size, ref info, IntPtr.Zero, 0, o + outAt, size, out done, 0)
-                    : BCryptDecrypt(handle, i + at, size, ref info, IntPtr.Zero, 0, o + outAt, size, out done, 0);
+                    ? BCryptEncrypt(handle, input, size, ref info, IntPtr.Zero, 0, output, size, out done, 0)
+                    : BCryptDecrypt(handle, input, size, ref info, IntPtr.Zero, 0, output, size, out done, 0);
                 if (status == unchecked((int)0xC000A002)) throw new TamperedException();
                 Check(status);
             }
@@ -87,16 +111,17 @@ static unsafe class Crypto
     }
 
     // nonce + ciphertext + tag, with a fresh random nonce
-    public static byte[] SealBox(byte[] key, byte[] plain, byte[] aad)
+    public static byte[] SealBox(SafeKey key, byte[] plain, byte[] aad) { return SealBox(key, plain, plain.Length, aad); }
+    public static byte[] SealBox(SafeKey key, byte[] plain, int size, byte[] aad)
     {
         var nonce = Random(NonceSize);
-        var box = new byte[NonceSize + plain.Length + TagSize];
+        var box = new byte[NonceSize + size + TagSize];
         Buffer.BlockCopy(nonce, 0, box, 0, NonceSize);
-        Seal(key, nonce, aad, plain, 0, plain.Length, box, NonceSize);
+        Seal(key, nonce, aad, plain, 0, size, box, NonceSize);
         return box;
     }
 
-    public static byte[] OpenBox(byte[] key, byte[] box, byte[] aad)
+    public static byte[] OpenBox(SafeKey key, byte[] box, byte[] aad)
     {
         if (box.Length < NonceSize + TagSize) throw new TamperedException();
         var nonce = new byte[NonceSize];
@@ -106,56 +131,110 @@ static unsafe class Crypto
         return plain;
     }
 
+    // For contents that hold keys: the readable copy can't be moved while it is used, and is wiped afterwards
+    public static T OpenBox<T>(SafeKey key, byte[] box, byte[] aad, Func<byte[], T> use)
+    {
+        if (box.Length < NonceSize + TagSize) throw new TamperedException();
+        var plain = new byte[box.Length - NonceSize - TagSize]; var pin = GCHandle.Alloc(plain, GCHandleType.Pinned);
+        try { fixed (byte* b = box, o = plain) Run(false, key, b, aad, b + NonceSize, plain.Length, o, b + NonceSize + plain.Length); return use(plain); }
+        finally { Wipe(plain); pin.Free(); }
+    }
+
+    // The same for a single key, which is never in .NET's memory at all
+    public static byte[] SealKey(SafeKey with, SafeKey key, byte[] aad)
+    {
+        var box = new byte[NonceSize + KeySize + TagSize]; byte* k = stackalloc byte[KeySize];
+        fixed (byte* b = box) { Random(b, NonceSize); try { key.CopyTo(k, KeySize); Run(true, with, b, aad, k, KeySize, b + NonceSize, b + NonceSize + KeySize); } finally { Wipe(k, KeySize); } }
+        return box;
+    }
+
+    public static SafeKey OpenKey(SafeKey with, byte[] data, int at, byte[] aad)
+    {
+        if (at < 0 || data.Length - at != NonceSize + KeySize + TagSize) throw new TamperedException();
+        byte* k = stackalloc byte[KeySize];
+        fixed (byte* b = &data[at]) try { Run(false, with, b, aad, b + NonceSize, KeySize, k, b + NonceSize + KeySize); return SafeKey.From(k, KeySize); } finally { Wipe(k, KeySize); }
+    }
+
     // PBKDF2 with HMAC-SHA-512: makes every password guess slow
-    public static byte[] Stretch(string secret, byte[] salt, int iterations)
+    public static SafeKey Stretch(string secret, byte[] salt, int iterations)
     {
         var bytes = Encoding.UTF8.GetBytes(secret.Normalize(NormalizationForm.FormKC));
-        var key = new byte[KeySize];
+        byte* k = stackalloc byte[KeySize];
         try
         {
-            fixed (byte* p = bytes, s = salt, k = key) Check(BCryptDeriveKeyPBKDF2(Sha512Hmac, p, bytes.Length, s, salt.Length, (ulong)iterations, k, KeySize, 0));
-            return key;
+            fixed (byte* p = bytes, s = salt) Check(BCryptDeriveKeyPBKDF2(Sha512Hmac, p, bytes.Length, s, salt.Length, (ulong)iterations, k, KeySize, 0));
+            return SafeKey.From(k, KeySize);
         }
-        finally { Wipe(bytes); }
+        finally { Wipe(bytes); Wipe(k, KeySize); }
     }
 
     // Separate key for each purpose
-    public static byte[] SubKey(byte[] master, string purpose)
+    public static SafeKey SubKey(SafeKey master, string purpose)
     {
-        using (var mac = new HMACSHA256(master)) return mac.ComputeHash(Encoding.UTF8.GetBytes("DICOM Vault v1 " + purpose));
+        byte* m = stackalloc byte[KeySize], k = stackalloc byte[KeySize];
+        try { master.CopyTo(m, KeySize); Mac(m, KeySize, Encoding.UTF8.GetBytes("DICOM Vault v1 " + purpose), k); return SafeKey.From(k, KeySize); } finally { Wipe(m, KeySize); Wipe(k, KeySize); }
     }
+
+    // HMAC-SHA-256
+    static void Mac(byte* key, int size, byte[] data, byte* output)
+    {
+        IntPtr h; Check(BCryptCreateHash(Sha256Hmac, out h, IntPtr.Zero, 0, key, size, 0));
+        try { fixed (byte* d = data) Check(BCryptHashData(h, d, data.Length, 0)); Check(BCryptFinishHash(h, output, 32, 0)); } finally { BCryptDestroyHash(h); }
+    }
+    public static byte[] Mac(byte[] key, byte[] data) { var o = new byte[32]; fixed (byte* k = key, p = o) Mac(k, key.Length, data, p); return o; }
+
+    public static SHA256 Sha256() { return new SHA256Cng(); }
+    public static string Fingerprint(byte[] data) { using (var sha = Sha256()) return Hex(sha.ComputeHash(data)); }
 
     // ---- Key pairs (ECDH P-384). Something sealed to the public half can only be opened with the private half. ----
 
-    public static void NewPair(out byte[] own, out byte[] open)
+    // This calls Windows directly instead of through .NET, because .NET's version leaves readable copies of the secrets in memory.
+
+    const int PublicSize = 8 + 48 * 2, PrivateSize = 8 + 48 * 3, PrivateRoom = (PrivateSize + 15) / 16 * 16;
+
+    static byte[] PublicOf(IntPtr key) { var open = new byte[PublicSize]; int done; fixed (byte* o = open) Check(BCryptExportKey(key, IntPtr.Zero, "ECCPUBLICBLOB", o, PublicSize, out done, 0)); return open; }
+
+    public static void NewPair(out SafeKey own, out byte[] open)
     {
-        using (var k = CngKey.Create(CngAlgorithm.ECDiffieHellmanP384, null, new CngKeyCreationParameters { ExportPolicy = CngExportPolicies.AllowPlaintextExport })) { own = k.Export(CngKeyBlobFormat.EccPrivateBlob); open = k.Export(CngKeyBlobFormat.EccPublicBlob); }
+        IntPtr key; Check(BCryptGenerateKeyPair(Ecdh, out key, 384, 0)); byte* p = stackalloc byte[PrivateRoom];
+        try { int done; Check(BCryptFinalizeKeyPair(key, 0)); Check(BCryptExportKey(key, IntPtr.Zero, "ECCPRIVATEBLOB", p, PrivateSize, out done, 0)); own = SafeKey.From(p, PrivateSize); open = PublicOf(key); } finally { Wipe(p, PrivateRoom); BCryptDestroyKey(key); }
     }
 
-    // The shared secret goes in as well, so breaking the key pair alone is not enough
-    static byte[] Agree(CngKey own, byte[] other, byte[] shared, byte[] context)
+    // SHA-256 of the shared secret, what the two key pairs agree on, and the context: context, one-time public key, public key.
+    // The shared secret goes in as well, so breaking the key pair alone is not enough. Failed sign-ins are recorded without one.
+    static SafeKey Agree(SafeKey own, byte[] other, SafeKey shared, Func<byte[], byte[]> context)
     {
-        using (var them = CngKey.Import(other, CngKeyBlobFormat.EccPublicBlob))
-        using (var dh = new ECDiffieHellmanCng(own) { KeyDerivationFunction = ECDiffieHellmanKeyDerivationFunction.Hash, HashAlgorithm = CngAlgorithm.Sha256, SecretPrepend = shared, SecretAppend = context }) return dh.DeriveKeyMaterial(them);
-    }
-
-    public static byte[] SealTo(byte[] open, byte[] shared, byte[] plain, byte[] aad)
-    {
-        byte[] once, onceOpen; NewPair(out once, out onceOpen);
-        using (var k = CngKey.Import(once, CngKeyBlobFormat.EccPrivateBlob))
+        if (own.Size != PrivateSize || other.Length != PublicSize || (shared != null && shared.Size != KeySize)) throw new TamperedException();
+        IntPtr mine = IntPtr.Zero, theirs = IntPtr.Zero, agreed = IntPtr.Zero; byte* p = stackalloc byte[PrivateRoom], k = stackalloc byte[KeySize], first = stackalloc byte[KeySize];
+        try
         {
-            var key = Agree(k, open, shared, KeyFile.Join(aad, onceOpen, open));
-            try { return KeyFile.Join(BitConverter.GetBytes(onceOpen.Length), onceOpen, SealBox(key, plain, aad)); } finally { Wipe(key); Wipe(once); }
+            own.CopyTo(p, PrivateRoom); Check(BCryptImportKeyPair(Ecdh, IntPtr.Zero, "ECCPRIVATEBLOB", out mine, p, PrivateSize, 0)); Wipe(p, PrivateRoom);
+            fixed (byte* o = other) Check(BCryptImportKeyPair(Ecdh, IntPtr.Zero, "ECCPUBLICBLOB", out theirs, o, PublicSize, 0));
+            Check(BCryptSecretAgreement(mine, theirs, out agreed, 0)); if (shared != null) shared.CopyTo(first, KeySize);
+            var about = context(PublicOf(mine)); fixed (byte* c = about) fixed (char* hash = "SHA256")
+            {
+                Part* all = stackalloc Part[3]; var parts = new Parts { Count = 3, All = all }; int done;
+                all[0].Type = 0; all[0].Data = hash; all[0].Size = 14; all[1].Type = 1; all[1].Data = first; all[1].Size = shared == null ? 0 : KeySize; all[2].Type = 2; all[2].Data = c; all[2].Size = about.Length;
+                Check(BCryptDeriveKey(agreed, "HASH", &parts, k, KeySize, out done, 0));
+            }
+            return SafeKey.From(k, KeySize);
         }
+        finally { Wipe(p, PrivateRoom); Wipe(k, KeySize); Wipe(first, KeySize); if (agreed != IntPtr.Zero) BCryptDestroySecret(agreed); if (theirs != IntPtr.Zero) BCryptDestroyKey(theirs); if (mine != IntPtr.Zero) BCryptDestroyKey(mine); }
     }
 
-    public static byte[] OpenWith(byte[] own, byte[] shared, byte[] data, byte[] aad)
+    public static byte[] SealTo(byte[] open, SafeKey shared, byte[] plain, byte[] aad)
+    {
+        SafeKey once; byte[] onceOpen; NewPair(out once, out onceOpen);
+        using (once) using (var key = Agree(once, open, shared, mine => KeyFile.Join(aad, onceOpen, open)))
+            return KeyFile.Join(BitConverter.GetBytes(onceOpen.Length), onceOpen, SealBox(key, plain, aad));
+    }
+
+    public static T OpenWith<T>(SafeKey own, SafeKey shared, byte[] data, byte[] aad, Func<byte[], T> use)
     {
         int n = data.Length < 4 ? -1 : BitConverter.ToInt32(data, 0); if (n < 8 || n > data.Length - 4) throw new TamperedException();
-        var onceOpen = new byte[n]; Buffer.BlockCopy(data, 4, onceOpen, 0, n); var box = new byte[data.Length - 4 - n]; Buffer.BlockCopy(data, 4 + n, box, 0, box.Length); byte[] key;
-        try { using (var k = CngKey.Import(own, CngKeyBlobFormat.EccPrivateBlob)) key = Agree(k, onceOpen, shared, KeyFile.Join(aad, onceOpen, k.Export(CngKeyBlobFormat.EccPublicBlob))); }
-        catch (TamperedException) { throw; } catch (Exception e) { if (!(e is CryptographicException || e is ArgumentException)) throw; throw new TamperedException(); }
-        try { return OpenBox(key, box, aad); } finally { Wipe(key); }
+        byte[] onceOpen = KeyFile.Part(data, 4, n), box = KeyFile.Part(data, 4 + n, data.Length - 4 - n); SafeKey key;
+        try { key = Agree(own, onceOpen, shared, mine => KeyFile.Join(aad, onceOpen, mine)); } catch (CryptographicException) { throw new TamperedException(); }
+        using (key) return OpenBox(key, box, aad, use);
     }
 
     public static string Hex(byte[] data)

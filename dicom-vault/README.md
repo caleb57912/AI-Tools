@@ -40,6 +40,7 @@ Scans arrive on a CD or as a folder of files that anyone using the computer can 
 ## 🔒 Is it safe?
 
 - **Strong, standard encryption.** AES-256-GCM, using the encryption built into Windows. Changed or damaged files are detected and refused.
+- **Strong passwords.** New passwords need 15 characters and can't be common words, dates or keyboard patterns. Wrong tries bring a wait that restarting the app doesn't skip.
 - **Passwords are never stored.** If every password and the recovery key are lost, nobody can open the vault.
 - **Old passwords stop working.** After a password change, not even an old copy of the vault's key file opens it.
 - **It works offline.** The app has no network features.

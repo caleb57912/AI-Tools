@@ -278,8 +278,8 @@ class LibraryPanel : Panel
     void ChangePassword(Form owner)
     {
         if (!Confirm(owner, vault)) return;
-        string a = Dialog.Input(owner, "New password", "New password, at least " + Vault.MinPassword + " characters:", "", true); if (a == null) return;
-        string problem = Vault.PasswordProblem(a); if (problem != "") { Dialog.Tell(owner, "New password", problem); return; }
+        string a = Dialog.Input(owner, "New password", "New password, at least " + Passwords.Shortest + " characters:", "", true); if (a == null) return;
+        string problem = Passwords.Problem(a, vault.Me.Name); if (problem != "") { Dialog.Tell(owner, "New password", problem); return; }
         if (Dialog.Input(owner, "New password", "Type it again:", "", true) != a) { Dialog.Tell(owner, "New password", "The two passwords were different. Nothing was changed."); return; }
         if (vault.Closed) return; var error = Busy.Run(owner, "Changing the password", (say, stop) => vault.ChangePassword(a)); if (vault.Closed) { Gone(owner, error); return; }
         Dialog.Tell(owner, "New password", error == null ? "Password changed. The old one no longer opens this vault, even with an old copy of its key file. Older backups still open with the old password, so make a new backup and delete the old ones." : error.Message);

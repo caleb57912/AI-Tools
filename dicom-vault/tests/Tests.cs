@@ -10,7 +10,7 @@ using System.Text;
 using System.Threading;
 using System.Windows.Forms;
 
-// Usage: Tests.exe <new work folder> [vault | security | images | damaged | windows] [visible]
+// Usage: Tests.exe <new work folder> [vault | keys | changes | security | images | damaged | windows] [visible]
 // Windows are tested on a separate invisible desktop, so nothing appears on the screen, unless "visible" is given.
 static partial class Tests
 {
@@ -20,7 +20,7 @@ static partial class Tests
     static bool Throws<T>(Action a) where T : Exception { try { a(); return false; } catch (T) { return true; } catch (Exception e) { Console.WriteLine("      threw " + e.GetType().Name + ": " + e.Message); return false; } }
     static void Part(string name, Action a) { Console.WriteLine("\n== " + name); try { a(); } catch (Exception e) { failed++; Console.WriteLine("FAIL  " + name + " stopped: " + e); } }
     static byte[] Hex(string s) { return Enumerable.Range(0, s.Length / 2).Select(i => Convert.ToByte(s.Substring(i * 2, 2), 16)).ToArray(); }
-    const string Pass = "correct horse battery staple 42", Who = "Dr Test One";
+    const string Pass = "violet kettle marble anchor 42", Who = "Dr Test One";
 
     static int Main(string[] args)
     {
@@ -31,6 +31,8 @@ static partial class Tests
         // Groups don't depend on each other, so they can run at the same time in different folders
         string only = args.Length > 1 && args[1] != "visible" ? args[1] : "all"; Func<string, bool> run = g => only == "all" || only == g;
         if (run("vault")) { Part("Encryption", Encryption); Part("Vault", VaultTests); Part("Tampering", Tampering); }
+        if (run("keys")) KeyGroup();
+        if (run("changes")) ChangeGroup();
         if (run("security")) SecurityTests();
         if (run("images")) { Part("DICOM reading", Reading); Part("Compressed images", Codecs); Part("Picture and measurements", Pictures); Part("MPR", MprTests); Part("Anonymizing", Anonymous); Part("Import", Importing); }
         if (run("damaged")) Part("Damaged files", Fuzz);
@@ -41,13 +43,12 @@ static partial class Tests
     static void Encryption()
     {
         // AES-256-GCM, test case 14 of the published GCM specification
-        var o = new byte[32]; Crypto.Seal(new byte[32], new byte[12], null, new byte[16], 0, 16, o, 0);
+        var o = new byte[32]; Crypto.Seal(Zeros(), new byte[12], null, new byte[16], 0, 16, o, 0);
         Ok("AES-256-GCM matches the published result", Crypto.Hex(o) == "cea7403d4d606b6e074ec5d3baf39d18" + "d0d1c8a799996bf0265b98b5d48ab919", Crypto.Hex(o));
-        var k = Crypto.Stretch("password", Encoding.ASCII.GetBytes("salt"), 1); Ok("PBKDF2-SHA-512 matches the published result", Crypto.Hex(k) == "867f70cf1ade02cff3752599a3a53dc4af34c7a669815ae5d513554e1c8cf252", Crypto.Hex(k));
-        var box = Crypto.SealBox(new byte[32], Encoding.ASCII.GetBytes("hello"), new byte[] { 1 }); Ok("Opens what it sealed", Encoding.ASCII.GetString(Crypto.OpenBox(new byte[32], box, new byte[] { 1 })) == "hello");
-        Ok("Refuses the wrong context", Throws<TamperedException>(() => Crypto.OpenBox(new byte[32], box, new byte[] { 2 })));
+        var k = Crypto.Stretch("password", Encoding.ASCII.GetBytes("salt"), 1); Ok("PBKDF2-SHA-512 matches the published result", k.Use(b => Crypto.Hex(b)) == "867f70cf1ade02cff3752599a3a53dc4af34c7a669815ae5d513554e1c8cf252");
+        var box = Crypto.SealBox(Zeros(), Encoding.ASCII.GetBytes("hello"), new byte[] { 1 }); Ok("Opens what it sealed", Encoding.ASCII.GetString(Crypto.OpenBox(Zeros(), box, new byte[] { 1 })) == "hello");
+        Ok("Refuses the wrong context", Throws<TamperedException>(() => Crypto.OpenBox(Zeros(), box, new byte[] { 2 })));
         var r = Crypto.NewRecoveryKey(); Ok("Recovery key is 32 characters in 8 groups: " + r.Length, Crypto.CleanRecoveryKey(r).Length == 32 && r.Split('-').Length == 8); Ok("Recovery key forgives case, spaces and O for 0", Crypto.CleanRecoveryKey(" ab0o-1l ") == "AB0011");
-        Ok("Weak passwords refused", Vault.PasswordProblem("short") != "" && Vault.PasswordProblem("aaaaaaaaaaaaaaaa") != "" && Vault.PasswordProblem("Password123456") != "" && Vault.PasswordProblem(Pass) == "");
     }
 
     static Item AddBytes(Vault v, string name, byte[] data) { var i = new Item { Name = name, StudyUid = "documents", PatientId = "x" }; v.Add(i, new MemoryStream(data)); return i; }

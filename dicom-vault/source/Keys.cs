@@ -2,13 +2,12 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using System.Security.Cryptography;
 using System.Text;
 
 // Someone who can sign in. The recovery key is kept the same way, as a "person" without a name.
 class Person
 {
-    public byte[] Id = Crypto.Random(16), Shared, Public; public string Name = "", Added = ""; public bool Admin, MustChange, Recovery;
+    public byte[] Id = Crypto.Random(16), Public; public SafeKey Shared; public string Name = "", Added = ""; public bool Admin, MustChange, Recovery;
     public string Key { get { return Crypto.Hex(Id); } }
 }
 
@@ -25,15 +24,16 @@ class KeySlot
 class KeyFile
 {
     static readonly byte[] Magic = Encoding.ASCII.GetBytes("DCMVAULT2"), OldMagic = Encoding.ASCII.GetBytes("DCMVAULT1");
-    public byte[] VaultId = Crypto.Random(16), LogPublic, LogPrivate, People_;
-    public byte[] OldMaster;   // only while a change of master key is being finished
+    public byte[] VaultId = Crypto.Random(16), LogPublic, People_; public SafeKey LogPrivate;
+    public SafeKey OldMaster;   // only while a change of master key is being finished
     public List<KeySlot> Slots = new List<KeySlot>(); public List<Person> People = new List<Person>();
 
     static string PathIn(string folder) { return Path.Combine(folder, "vault.key"); }
     static TamperedException Damaged() { return new TamperedException("vault.key is damaged. Restore the vault from a backup."); }
     public static bool IsOld(string folder) { try { using (var f = new FileStream(PathIn(folder), FileMode.Open, FileAccess.Read, FileShare.ReadWrite)) { var b = new byte[OldMagic.Length]; return f.Read(b, 0, b.Length) == b.Length && b.SequenceEqual(OldMagic); } } catch (IOException) { return false; } catch (UnauthorizedAccessException) { return false; } }
 
-    public static byte[] Join(params byte[][] parts) { return parts.SelectMany(p => p).ToArray(); }
+    public static byte[] Join(params byte[][] parts) { var all = new byte[parts.Sum(p => p.Length)]; int at = 0; foreach (var p in parts) { Buffer.BlockCopy(p, 0, all, at, p.Length); at += p.Length; } return all; }
+    public static byte[] Part(byte[] data, int at, int size) { var b = new byte[size]; Buffer.BlockCopy(data, at, b, 0, size); return b; }
 
     byte[] Context(KeySlot s)
     {
@@ -42,6 +42,7 @@ class KeyFile
     }
 
     static void Put(BinaryWriter w, byte[] b) { w.Write(b.Length); w.Write(b); }
+    static void Put(BinaryWriter w, SafeKey k) { if (k == null) w.Write(0); else k.Use(b => Put(w, b)); }
     static byte[] Take(BinaryReader r, int most) { int n = r.ReadInt32(); if (n < 0 || n > most) throw new EndOfStreamException(); var b = r.ReadBytes(n); if (b.Length != n) throw new EndOfStreamException(); return b; }
 
     public static KeyFile Load(string folder)
@@ -62,11 +63,15 @@ class KeyFile
     }
 
     // Seals the people and the master key again, and replaces vault.key in one step
-    public void Save(string folder, byte[] master)
+    public void Save(string folder, SafeKey master)
     {
-        foreach (var s in Slots) { var p = People.First(x => x.Id.SequenceEqual(s.Id)); s.Master = Crypto.SealTo(p.Public, p.Shared, master, Context(s)); }
-        byte[] plain; using (var m = new MemoryStream()) { using (var w = new BinaryWriter(m, Encoding.UTF8, true)) { w.Write(1); Put(w, OldMaster ?? new byte[0]); Put(w, LogPrivate); Put(w, LogPublic); w.Write(People.Count); foreach (var p in People) { Put(w, p.Id); w.Write(p.Name); w.Write(p.Added); w.Write(p.Admin); w.Write(p.MustChange); w.Write(p.Recovery); Put(w, p.Shared); Put(w, p.Public); } } plain = m.ToArray(); Crypto.Wipe(m.GetBuffer()); }
-        var key = Crypto.SubKey(master, "people"); People_ = Crypto.SealBox(key, plain, Join(Magic, VaultId)); Crypto.Wipe(plain); Crypto.Wipe(key); Write(folder);
+        foreach (var s in Slots) { var p = People.First(x => x.Id.SequenceEqual(s.Id)); s.Master = master.Use(m => Crypto.SealTo(p.Public, p.Shared, m, Context(s))); }
+        using (var m = new WipedStream())
+        {
+            using (var w = new BinaryWriter(m, Encoding.UTF8, true)) { w.Write(1); Put(w, OldMaster); Put(w, LogPrivate); Put(w, LogPublic); w.Write(People.Count); foreach (var p in People) { Put(w, p.Id); w.Write(p.Name); w.Write(p.Added); w.Write(p.Admin); w.Write(p.MustChange); w.Write(p.Recovery); Put(w, p.Shared); Put(w, p.Public); } }
+            using (var key = Crypto.SubKey(master, "people")) People_ = Crypto.SealBox(key, m.GetBuffer(), (int)m.Length, Join(Magic, VaultId));
+        }
+        Write(folder);
     }
 
     public void Write(string folder)
@@ -79,34 +84,32 @@ class KeyFile
     }
 
     // Returns the master key, or throws when the password or key is wrong
-    public byte[] Unlock(KeySlot s, string secret)
+    public SafeKey Unlock(KeySlot s, string secret)
     {
-        byte[] master = Secret(s, secret, (shared, own) => Crypto.OpenWith(own, shared, s.Master, Context(s)));
-        var key = Crypto.SubKey(master, "people");
-        try
+        var master = Opened(s, secret, (shared, own) => Crypto.OpenWith(own, shared, s.Master, Context(s), SafeKey.From));
+        using (var key = Crypto.SubKey(master, "people")) Crypto.OpenBox(key, People_, Join(Magic, VaultId), plain =>
         {
-            var plain = Crypto.OpenBox(key, People_, Join(Magic, VaultId)); People.Clear();
+            People.Clear();
             using (var r = new BinaryReader(new MemoryStream(plain), Encoding.UTF8))
             {
                 if (r.ReadInt32() != 1) throw new IOException("This vault was made by a newer version of the app.");
-                OldMaster = Take(r, 32); if (OldMaster.Length == 0) OldMaster = null; LogPrivate = Take(r, 2000); var pub = Take(r, 1000); LogSwapped = !pub.SequenceEqual(LogPublic); LogPublic = pub;
-                for (int n = r.ReadInt32(); n > 0; n--) People.Add(new Person { Id = Take(r, 16), Name = r.ReadString(), Added = r.ReadString(), Admin = r.ReadBoolean(), MustChange = r.ReadBoolean(), Recovery = r.ReadBoolean(), Shared = Take(r, 64), Public = Take(r, 1000) });
+                var old = Take(r, 32); OldMaster = old.Length == 0 ? null : SafeKey.From(old); LogPrivate = SafeKey.From(Take(r, 2000)); var pub = Take(r, 1000); LogSwapped = !pub.SequenceEqual(LogPublic); LogPublic = pub;
+                for (int n = r.ReadInt32(); n > 0; n--) People.Add(new Person { Id = Take(r, 16), Name = r.ReadString(), Added = r.ReadString(), Admin = r.ReadBoolean(), MustChange = r.ReadBoolean(), Recovery = r.ReadBoolean(), Shared = SafeKey.From(Take(r, 64)), Public = Take(r, 1000) });
             }
-            Crypto.Wipe(plain);
-        }
-        finally { Crypto.Wipe(key); }
+            return 0;
+        });
         if (!People.Any(p => p.Id.SequenceEqual(s.Id))) throw new TamperedException();
         return master;
     }
     public bool LogSwapped;   // someone replaced the key that seals failed sign-ins
 
-    T Secret<T>(KeySlot s, string secret, Func<byte[], byte[], T> use)
+    public T Opened<T>(KeySlot s, string secret, Func<SafeKey, SafeKey, T> use)
     {
-        var key = Crypto.Stretch(secret, s.Salt, s.Iterations); byte[] own = null, shared = null, priv = null;
-        try { own = Crypto.OpenBox(key, s.Secret, Context(s)); shared = own.Take(32).ToArray(); priv = own.Skip(32).ToArray(); return use(shared, priv); }
-        finally { Crypto.Wipe(key); Crypto.Wipe(own); Crypto.Wipe(shared); Crypto.Wipe(priv); }
+        SafeKey shared = null, priv = null;
+        using (var key = Crypto.Stretch(secret, s.Salt, s.Iterations)) Crypto.OpenBox(key, s.Secret, Context(s), own => { if (own.Length < 33) throw new TamperedException(); shared = SafeKey.From(Part(own, 0, 32)); priv = SafeKey.From(Part(own, 32, own.Length - 32)); return 0; });
+        using (shared) using (priv) return use(shared, priv);
     }
-    public bool Fits(KeySlot s, string secret) { try { return Secret(s, secret, (a, b) => true); } catch (TamperedException) { return false; } }
+    public bool Fits(KeySlot s, string secret) { try { return Opened(s, secret, (a, b) => true); } catch (TamperedException) { return false; } }
 
     public KeySlot Find(string name) { name = Clean(name); return Slots.FirstOrDefault(s => !s.Recovery && string.Equals(s.Name, name, StringComparison.OrdinalIgnoreCase)); }
     public KeySlot RecoverySlot { get { return Slots.FirstOrDefault(s => s.Recovery); } }
@@ -115,9 +118,12 @@ class KeyFile
     // A new password always comes with a new key pair, so whatever the old password opened stays useless
     public void SetSecret(Person p, string secret)
     {
-        byte[] priv; Crypto.NewPair(out priv, out p.Public); p.Shared = Crypto.Random(32);
+        SafeKey priv; Crypto.NewPair(out priv, out p.Public); p.Shared = SafeKey.Random();
         var s = new KeySlot { Id = p.Id, Name = p.Name, Recovery = p.Recovery, Iterations = Vault.Iterations, Salt = Crypto.Random(32) };
-        var key = Crypto.Stretch(secret, s.Salt, s.Iterations); var own = Join(p.Shared, priv); s.Secret = Crypto.SealBox(key, own, Context(s)); Crypto.Wipe(key); Crypto.Wipe(own); Crypto.Wipe(priv);
+        using (priv) using (var key = Crypto.Stretch(secret, s.Salt, s.Iterations)) using (var own = new WipedStream { Capacity = 256 })
+        {
+            p.Shared.Use(b => own.Write(b, 0, b.Length)); priv.Use(b => own.Write(b, 0, b.Length)); s.Secret = Crypto.SealBox(key, own.GetBuffer(), (int)own.Length, Context(s));
+        }
         Slots.RemoveAll(x => x.Id.SequenceEqual(p.Id)); Slots.Add(s); if (!People.Contains(p)) People.Add(p);
     }
 
@@ -137,12 +143,11 @@ class KeyFile
     // ---- Version 1 had one password and one recovery key for everybody ----
 
     const int OldSlot = 36 + Crypto.NonceSize + Crypto.KeySize + Crypto.TagSize;
-    public static byte[] UnlockOld(string folder, string secret, bool recovery)
+    public static SafeKey UnlockOld(string folder, string secret, bool recovery)
     {
         var data = File.ReadAllBytes(PathIn(folder)); if (data.Length != OldMagic.Length + OldSlot * 2) throw Damaged();
         var slot = data.Skip(OldMagic.Length + (recovery ? OldSlot : 0)).Take(OldSlot).ToArray(); var head = slot.Take(36).ToArray(); int rounds = BitConverter.ToInt32(head, 0); if (rounds < 100000 || rounds > 20000000) throw Damaged();
-        var key = Crypto.Stretch(recovery ? Crypto.CleanRecoveryKey(secret) : secret, head.Skip(4).ToArray(), rounds);
-        try { return Crypto.OpenBox(key, slot.Skip(36).ToArray(), Join(head, Encoding.ASCII.GetBytes(recovery ? "recovery" : "password"))); } finally { Crypto.Wipe(key); }
+        using (var key = Crypto.Stretch(recovery ? Crypto.CleanRecoveryKey(secret) : secret, head.Skip(4).ToArray(), rounds)) return Crypto.OpenKey(key, slot, 36, Join(head, Encoding.ASCII.GetBytes(recovery ? "recovery" : "password")));
     }
 }
 
