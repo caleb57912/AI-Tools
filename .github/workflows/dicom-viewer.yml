@@ -1,9 +1,11 @@
 name: DICOM Viewer
 
-# Builds the app with the C# compiler that is part of Windows and runs every automated check on a clean machine
+# Builds the app with the C# compiler that is part of Windows and runs every automated check on a clean machine.
+# Publishes a download when a version tag is pushed
 on:
   push:
     branches: ['**']
+    tags: ['dicom-viewer-v*']
     paths:
       - 'dicom-viewer/source/**'
       - 'dicom-viewer/tests/**'
@@ -20,6 +22,8 @@ jobs:
   test:
     runs-on: windows-latest
     timeout-minutes: 20
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -49,3 +53,29 @@ jobs:
           "::notice title=Totals::" + (@($lines -match '\d+ passed') -join ' | ')
           $fail | Select-Object -First 9 | ForEach-Object { "::error title=Check failed::$_" }
           exit $code
+
+      - name: Publish the download
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXE: dicom-viewer/bin/DicomViewer.exe
+        run: |
+          $version = $env:GITHUB_REF_NAME -replace '^dicom-viewer-v', ''
+          $built = (Get-Item $env:EXE).VersionInfo.FileVersion
+          if (-not "$built.".StartsWith("$version.")) { throw "Tag version $version does not match app version $built." }
+          $hash = (Get-FileHash $env:EXE -Algorithm SHA256).Hash.ToLower()
+          @(
+            'Open medical scans from a disc, folder or zip file, then view, measure and compare them.'
+            ''
+            '**Download `DicomViewer.exe` and open it.** There is nothing to install, and it works offline.'
+            ''
+            '- **Not a certified medical device.** Do not use it as the only basis for a diagnosis.'
+            '- **Only tested on made-up scans so far,** not on files from real scanners.'
+            '- **Not code-signed,** so Windows may show a warning the first time.'
+            ''
+            "[How to use it](https://github.com/$env:GITHUB_REPOSITORY/tree/main/dicom-viewer/how-to-use)"
+            ''
+            "SHA-256 of ``DicomViewer.exe``: ``$hash``"
+          ) | Set-Content notes.md
+          gh release create $env:GITHUB_REF_NAME $env:EXE --title "DICOM Viewer $version" --notes-file notes.md --verify-tag
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
