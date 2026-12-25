@@ -63,7 +63,10 @@ jobs:
           $version = $env:GITHUB_REF_NAME -replace '^dicom-viewer-v', ''
           $built = (Get-Item $env:EXE).VersionInfo.FileVersion
           if (-not "$built.".StartsWith("$version.")) { throw "Tag version $version does not match app version $built." }
+          Copy-Item dicom-viewer/source/practice.zip DICOM-Practice-Scans.zip
           $hash = (Get-FileHash $env:EXE -Algorithm SHA256).Hash.ToLower()
+          $scans = (Get-FileHash DICOM-Practice-Scans.zip -Algorithm SHA256).Hash.ToLower()
+          [IO.File]::WriteAllText("$PWD/SHA256SUMS.txt", "$hash  DicomViewer.exe`n$scans  DICOM-Practice-Scans.zip`n")
           @(
             'Open medical scans from a disc, folder or zip file, then view, measure and compare them.'
             ''
@@ -77,8 +80,20 @@ jobs:
             ''
             "[How to use it](https://github.com/$env:GITHUB_REPOSITORY/tree/main/dicom-viewer/how-to-use)"
             ''
-            "SHA-256 of ``DicomViewer.exe``: ``$hash``"
+            '## Check your download'
+            ''
+            'In PowerShell, in the folder you downloaded to. It says `True` when the file is exactly the one published here:'
+            ''
+            '```powershell'
+            "(Get-FileHash .\DicomViewer.exe).Hash -eq '$hash'"
+            '```'
+            ''
+            '| File | SHA-256 |'
+            '|---|---|'
+            "| ``DicomViewer.exe`` | ``$hash`` |"
+            "| ``DICOM-Practice-Scans.zip`` | ``$scans`` |"
+            ''
+            'The same hashes are in `SHA256SUMS.txt`.'
           ) | Set-Content notes.md
-          Copy-Item dicom-viewer/source/practice.zip DICOM-Practice-Scans.zip
-          gh release create $env:GITHUB_REF_NAME $env:EXE DICOM-Practice-Scans.zip --title "DICOM Viewer $version" --notes-file notes.md --verify-tag
+          gh release create $env:GITHUB_REF_NAME $env:EXE DICOM-Practice-Scans.zip SHA256SUMS.txt --title "DICOM Viewer $version" --notes-file notes.md --verify-tag
           if ($LASTEXITCODE) { exit $LASTEXITCODE }

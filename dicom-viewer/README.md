@@ -54,6 +54,21 @@ Scans arrive on a CD or as a folder of files that Windows can't show. Drop them 
 - **It has no password.** Your scans are as protected as the place you keep them, so use a Windows sign-in and BitLocker.
 - **Saved pictures show the patient's name** unless you turn on **View → Hide patient names**. That can't remove names that are part of the image, which is common on ultrasound.
 
+## ✅ Check your download
+
+To make sure the app is exactly the one published here, open PowerShell in the folder you downloaded it to and run this. It should say `True`:
+
+```powershell
+(Get-FileHash .\DicomViewer.exe).Hash -eq '7b9a7d618c07091d1dc31d2a7d86b3e00e8203bb7053372d75876807f07acc7f'
+```
+
+| Version 1.4.0 | SHA-256 |
+|---|---|
+| `DicomViewer.exe` | `7b9a7d618c07091d1dc31d2a7d86b3e00e8203bb7053372d75876807f07acc7f` |
+| `DICOM-Practice-Scans.zip` | `90084a2d22342f09db0c30c59f980e005afdae656cae606f8b87e554e8b433d6` |
+
+If it says `False`, delete the file and download it again from this page.
+
 ## 🚧 What it can't do
 
 - Show video, or images in the new high-throughput JPEG 2000 format. It tells you when a series uses them.
