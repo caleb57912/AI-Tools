@@ -4,6 +4,8 @@
 
 **Opens medical scans from a disc, folder or zip file, with the tools for reading them.**
 
+[<img src="https://img.shields.io/badge/⬇_Download_for_Windows-2EA043?style=for-the-badge" alt="Download for Windows" height="40">](https://github.com/caleb57912/AI-Tools/releases/download/dicom-viewer-v1.3.0/DicomViewer.exe)
+
 Free · Nothing to install · Works offline
 
 [How to use it](how-to-use/) · [Source code](source/) · [← All tools](../README.md)
@@ -13,7 +15,9 @@ Free · Nothing to install · Works offline
 ---
 
 > [!IMPORTANT]
-> This is not a certified medical device. Do not use it as the only basis for a diagnosis.
+> This is not a certified medical device. Do not use it as the only basis for a diagnosis. So far it has only been tested on made-up scans.
+
+The app is not code-signed, so Windows may show a warning the first time.
 
 ## 🤔 The problem it solves
 

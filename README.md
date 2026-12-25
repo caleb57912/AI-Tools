@@ -48,6 +48,7 @@ It is not a certified medical device, so do not use it as the only basis for a d
 | I want to... | Go to |
 |---|---|
 | See what it does | [**DICOM Viewer →**](dicom-viewer/) |
+| Get it for Windows | [**⬇️ Download the app**](https://github.com/caleb57912/AI-Tools/releases/download/dicom-viewer-v1.3.0/DicomViewer.exe) |
 | Follow the steps with pictures | [**How to use it →**](dicom-viewer/how-to-use/) |
 | Read the code | [**Source code →**](dicom-viewer/source/) |
 
