@@ -42,7 +42,7 @@ class StudyListPanel : Panel
     {
         this.studies = studies; this.main = main; Dock = DockStyle.Fill; BackColor = Theme.Back; Font = Theme.Text;
         var top = Theme.Flow(false); top.Dock = DockStyle.Top; top.BackColor = Theme.Panel; top.Padding = new Padding(Theme.S(10), Theme.S(6), Theme.S(10), Theme.S(6));
-        top.Controls.Add(Theme.Button("Open files", true, main.PickFiles)); top.Controls.Add(Theme.Button("Open folder or CD", true, main.PickFolder)); top.Controls.Add(Theme.Button("View images", false, OpenSelected)); top.Controls.Add(Theme.Button("Close all", false, () => { studies.Clear(); Fill(); }));
+        top.Controls.Add(Theme.Button("Open files", true, main.PickFiles)); top.Controls.Add(Theme.Button("Open folder or CD", true, main.PickFolder)); top.Controls.Add(Theme.Button("View images", false, OpenSelected)); top.Controls.Add(Theme.Button("Close all", false, () => { if (main.KeepMarks()) { studies.Clear(); Fill(); } }));
 
         var find = Theme.Flow(false); find.Dock = DockStyle.Top; find.Padding = new Padding(Theme.S(10), Theme.S(8), 0, 0);
         var tip = Theme.Label("Search", Theme.Text, Theme.Muted, 0); tip.Margin = new Padding(0, Theme.S(7), Theme.S(8), 0); find.Controls.Add(tip); find.Controls.Add(search); status.Margin = new Padding(Theme.S(12), Theme.S(9), 0, 0); find.Controls.Add(status);

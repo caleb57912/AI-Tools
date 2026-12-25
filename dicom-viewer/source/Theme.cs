@@ -7,7 +7,7 @@ using System.Windows.Forms;
 // ===================== VARIABLES =====================
 static class Theme
 {
-    public const string AppName = "DICOM Viewer", Version = "1.1.1";
+    public const string AppName = "DICOM Viewer", Version = "1.2.0";
     public static readonly Color Back = Color.FromArgb(22, 26, 33), Panel = Color.FromArgb(31, 36, 45), Raised = Color.FromArgb(44, 51, 63), Line = Color.FromArgb(58, 66, 80);
     public static readonly Color Ink = Color.FromArgb(226, 232, 240), Muted = Color.FromArgb(150, 160, 176), Accent = Color.FromArgb(76, 130, 246), Warn = Color.FromArgb(255, 170, 96), Bad = Color.FromArgb(255, 122, 122), Good = Color.FromArgb(110, 214, 150);
     public static readonly Font Text = new Font("Segoe UI", 9.75f), Small = new Font("Segoe UI", 8.5f), Title = new Font("Segoe UI Semibold", 17f), Head = new Font("Segoe UI Semibold", 11f);
@@ -122,6 +122,17 @@ class Dialog : AppWindow
             d.Body.Controls.Add(Theme.Label(text, Theme.Text, Theme.Ink, Theme.S(460)));
             var ok = d.Add(yes, false, DialogResult.OK); var no = d.Add("Cancel", true, DialogResult.Cancel); d.ActiveControl = no;
             return d.ShowDialog(owner) == DialogResult.OK;
+        }
+    }
+
+    // Shows several buttons and returns the number of the one that was clicked. Closing the window counts as the last one.
+    public static int Choose(IWin32Window owner, string title, string text, params string[] choices)
+    {
+        using (var d = new Dialog(title))
+        {
+            int picked = choices.Length - 1; d.Body.Controls.Add(Theme.Label(text, Theme.Text, Theme.Ink, Theme.S(460)));
+            for (int i = 0; i < choices.Length; i++) { int n = i; d.Add(choices[i], i == 0, i == choices.Length - 1 ? DialogResult.Cancel : DialogResult.OK).Click += (s, e) => picked = n; }
+            d.ShowDialog(owner); return picked;
         }
     }
 

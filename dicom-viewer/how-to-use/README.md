@@ -56,8 +56,8 @@ If lengths show in pixels, draw a length over something of known size, such as a
 
 ## 3. Save or print
 
-> [!WARNING]
-> Measurements and key images are gone when you close the app.
+> [!TIP]
+> Press **Ctrl+S** to save measurements and key images. The app suggests the folder your scans are in. Keep the file there and they come back when you open the scans again. If you close the app first, it asks whether to save.
 
 Use the **Save** menu to copy the view, save it as a picture, save every key image of the series, or print. To leave the patient's name out, choose **View → Hide patient names** first.
 

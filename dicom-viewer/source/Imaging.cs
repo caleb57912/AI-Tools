@@ -190,8 +190,19 @@ static class FrameReader
         });
         if (failed != null) throw failed is DicomException ? failed : new DicomException("The image data is damaged.");
         for (int n = 0; n < count; n++) Describe(d, frames[n], n, samples == 1 && photo != "PALETTE COLOR");
+        // Names each image for its measurements. The size is part of it, so they never land on a resized copy. Files without an image number are known by their pixels.
+        string id = d.First(0x00080018); if (id == "") id = "pixels-" + Hash(pixel); foreach (var f in frames) f.Key = id + "@" + f.W + "x" + f.H + "#" + f.Number;
         Overlays(d, frames, allocated, stored, pixel);
         return frames.ToList();
+    }
+
+    static string Hash(Element pixel)
+    {
+        using (var h = new System.Security.Cryptography.SHA256CryptoServiceProvider())
+        {
+            foreach (var part in pixel.Fragments ?? new List<byte[]> { pixel.Data }) h.TransformBlock(part, 0, part.Length, null, 0);
+            h.TransformFinalBlock(new byte[0], 0, 0); return BitConverter.ToString(h.Hash).Replace("-", "");
+        }
     }
 
     // Compressed frames may be split into several pieces
@@ -356,7 +367,6 @@ static class FrameReader
     static void Describe(Dataset d, Frame f, int n, bool gray)
     {
         f.Modality = d.First(0x00080060); f.Instance = d.Int(0x00200013, 0); f.FrameOfRef = d.First(0x00200052);
-        f.Key = (d.First(0x00080018) == "" && f.Source != null ? f.Source.Id : d.First(0x00080018)) + "#" + f.Number;
         f.Laterality = d.First(0x00200062); if (f.Laterality == "") f.Laterality = d.First(0x00200060);
         f.Lossy = d.First(0x00282110) == "01" || d.First(0x00282110) == "1";
         Dataset measures = Group(d, n, 0x00289110), position = Group(d, n, 0x00209113), orientation = Group(d, n, 0x00209116), scaling = Group(d, n, 0x00289145), voi = Group(d, n, 0x00289132);
@@ -620,7 +630,7 @@ class MprStack : Stack
         var a = f[0];
         var result = new Frame { W = w, H = h, Raw = new ushort[w * h], Signed = !sameScale || a.Signed, Slope = outSlope, Intercept = outIntercept, SpX = across.Step, SpY = down.Step, HasPlane = true, FrameOfRef = a.FrameOfRef,
             Modality = a.Modality, Unit = a.Unit, Mono1 = a.Mono1, Centers = a.Centers, Widths = a.Widths, VoiFunction = a.VoiFunction, Lossy = a.Lossy, Source = a.Source, Thickness = slab, Instance = index + 1,
-            Key = "mpr:" + a.Key + Plane + index, Row = across.Dir * (across.Reverse ? -1 : 1), Col = down.Dir * (down.Reverse ? -1 : 1) };
+            Key = "mpr:" + a.Key + "|" + f[f.Count - 1].Key + "|" + f.Count + "|" + Plane + index, Row = across.Dir * (across.Reverse ? -1 : 1), Col = down.Dir * (down.Reverse ? -1 : 1) };
 
         // Which slices of the fixed axis go into this image
         int reach = slab > 0 ? (int)Math.Floor(slab / slabStep / 2) : 0;

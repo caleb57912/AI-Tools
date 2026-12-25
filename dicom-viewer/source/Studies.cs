@@ -51,18 +51,18 @@ class Item
 
 class OpenResult
 {
-    public List<Item> Found = new List<Item>(); public List<string> Problems = new List<string>(); public int NotDicom; public bool Stopped;
+    public List<Item> Found = new List<Item>(); public List<string> Problems = new List<string>(); public List<MarksFile> MarksFiles = new List<MarksFile>(); public int NotDicom; public bool Stopped;
     public string Summary()
     {
         var t = new StringBuilder();
-        if (Found.Count == 0) t.AppendLine(Stopped ? "Stopped before anything was opened." : "No DICOM files were found there.");
+        if (Found.Count == 0 && !MarksFiles.Any(m => !m.Beside)) t.AppendLine(Stopped ? "Stopped before anything was opened." : "No DICOM files were found there.");
         if (Problems.Count > 0) t.AppendLine((Found.Count == 0 ? "\n" : Found.Count + " file(s) opened. ") + Problems.Count + " could not be opened:\n").AppendLine(string.Join("\n", Problems.Take(200).ToArray()));
         return t.ToString().Trim();
     }
 }
 
-// Everything that is open now, with the measurements made on it. It is all gone when the app closes.
-class Studies
+// Everything that is open now, with the measurements made on it. Measurements are gone when the app closes, unless they are saved.
+partial class Studies
 {
     // ===================== VARIABLES =====================
     public const long Largest = 2000000000;
@@ -80,18 +80,19 @@ class Studies
     // The study of this file first, then the patient's other studies, so they can be compared
     public List<Item> WithOlder(Item first) { return Items.Where(i => Group(i) == Group(first)).Concat(Items.Where(i => Group(i) != Group(first) && SamePatient(i, first) && i.Frames > 0)).ToList(); }
 
-    public void Clear() { Items.Clear(); Marks.Clear(); Keys.Clear(); known.Clear(); }
+    public void Clear() { Items.Clear(); Marks.Clear(); Keys.Clear(); known.Clear(); ClearSaved(); }
 
     public OpenResult Open(IEnumerable<string> paths, Action<string> say, Func<bool> stop)
     {
-        var r = new OpenResult();
-        foreach (var path in Files(paths, r))
+        var r = new OpenResult(); var chosen = paths.ToList(); var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var path in Files(chosen, r).Concat(Beside(chosen)))
         {
             if (stop()) { r.Stopped = true; break; }
             string name = Path.GetFileName(path); if (name.ToUpperInvariant() == "DICOMDIR") continue;   // only a list of the other files
             say(r.Found.Count + " found. Reading " + name);
             try
             {
+                if (IsMarks(name)) { if (seen.Add(Path.GetFullPath(path))) { var m = ReadMarks(path); m.Beside = !chosen.Contains(path); r.MarksFiles.Add(m); } continue; }
                 using (var f = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
                 {
                     if (Path.GetExtension(path).ToLowerInvariant() == ".zip") Zip(f, path, r, say, stop);
@@ -99,10 +100,20 @@ class Studies
                 }
             }
             catch (IOException e) { r.Problems.Add(path + ": " + e.Message); }
+            catch (DicomException e) { r.Problems.Add(path + ": " + e.Message); }
             catch (UnauthorizedAccessException) { r.Problems.Add(path + ": Windows does not allow reading this file"); }
             catch (InvalidDataException) { r.Problems.Add(path + ": damaged or password-protected"); }
         }
         return r;
+    }
+
+    static bool IsMarks(string name) { return name.EndsWith(MarksExtension, StringComparison.OrdinalIgnoreCase); }
+
+    // Measurements files in the same folder as a scan that was opened by itself
+    static IEnumerable<string> Beside(List<string> chosen)
+    {
+        var folders = chosen.Where(p => !IsMarks(p) && File.Exists(p)).Select(p => Path.GetDirectoryName(Path.GetFullPath(p))).Distinct(StringComparer.OrdinalIgnoreCase);
+        foreach (var d in folders) { string[] files; try { files = Directory.GetFiles(d); } catch (IOException) { continue; } catch (UnauthorizedAccessException) { continue; } foreach (var f in files) if (IsMarks(f)) yield return f; }
     }
 
     void Zip(Stream file, string path, OpenResult r, Action<string> say, Func<bool> stop)
@@ -113,8 +124,9 @@ class Studies
                 var entry = zip.Entries[n]; if (stop()) { r.Stopped = true; return; }
                 if (entry.Name == "" || entry.Name.ToUpperInvariant() == "DICOMDIR") continue;
                 say(r.Found.Count + " found. Reading " + entry.Name); string label = Path.GetFileName(path) + " > " + entry.FullName;
-                try { One(() => entry.Open(), entry.Length, new Item { Name = entry.Name, Path = path, Entry = n }, label, r); }
+                try { if (IsMarks(entry.Name)) { using (var s = entry.Open()) r.MarksFiles.Add(ParseMarks(Item.Take(s, Math.Min(entry.Length, LargestMarksFile), LargestMarksFile, false))); continue; } One(() => entry.Open(), entry.Length, new Item { Name = entry.Name, Path = path, Entry = n }, label, r); }
                 catch (InvalidDataException) { r.Problems.Add(label + ": damaged or password-protected"); }
+                catch (DicomException e) { r.Problems.Add(label + ": " + e.Message); }
                 catch (IOException e) { r.Problems.Add(label + ": " + e.Message); }
             }
     }

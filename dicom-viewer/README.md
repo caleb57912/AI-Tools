@@ -31,6 +31,7 @@ Scans arrive on a CD or as a folder of files that Windows can't show. Drop them 
 | 🗜️ **Compressed scans** | Opens JPEG, lossless JPEG, JPEG-LS, JPEG 2000 and RLE images |
 | 🩻 **A full viewer** | Scroll, window, zoom, pan, magnify, CT presets, up to nine views, cine, rotate and flip |
 | 📏 **Measurements** | Length, angle, Cobb angle, areas with average and spread, single points, arrows and text |
+| 💾 **Saved measurements** | Press **Ctrl+S** to keep measurements and key images in a small separate file. They come back when you open the scans again, and the app warns you before unsaved ones are lost |
 | 🧭 **Three planes** | Rebuilds axial, coronal and sagittal views, with MIP, MinIP and average slabs. Click a spot to find it in every view |
 | 🕘 **Comparison** | Opens an older study beside the new one and scrolls them together by position |
 | 🌈 **PET values** | Shows SUV by body weight when the file has the weight, dose and times, with color scales |
@@ -40,7 +41,8 @@ Scans arrive on a CD or as a folder of files that Windows can't show. Drop them 
 
 ## 🔒 Is it safe?
 
-- **It only reads your files.** Nothing is copied, changed or left behind on the computer.
+- **Your scans never change.** The app only writes a file when you choose to save one.
+- **Saved measurements hold no patient name**, but do hold image numbers and any notes you typed. Treat the file like the scans.
 - **It works offline.** The app has no network features.
 - **It has no password.** Your scans are as protected as the place you keep them, so use a Windows sign-in and BitLocker.
 - **Saved pictures show the patient's name** unless you turn on **View → Hide patient names**. That can't remove names that are part of the image, which is common on ultrasound.
@@ -48,7 +50,7 @@ Scans arrive on a CD or as a folder of files that Windows can't show. Drop them 
 ## 🚧 What it can't do
 
 - Show video, or images in the new high-throughput JPEG 2000 format. It tells you when a series uses them.
-- Keep measurements after you close it. Save or print the view first.
+- Show arrows and notes that another system saved separately from the images.
 - Make 3D models, tilted planes or PET-CT overlays.
 - Receive scans over a network from a scanner or PACS.
 

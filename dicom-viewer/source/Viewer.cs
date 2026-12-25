@@ -64,7 +64,7 @@ class ViewerPanel : Panel
         ToolButton(Tool.Magnify, "Magnify", "Hold the mouse button for a magnifying glass (M)"); ToolButton(Tool.Locate, "Locate", "Click a point to find it in the other views (X)");
         bar.Items.Add(new ToolStripSeparator());
 
-        measure = Menu("Measure", "Measurements are kept until you close the app");
+        measure = Menu("Measure", "Measure and mark the image. Ctrl+S saves it all");
         foreach (var t in new[] { Tuple.Create(Tool.Length, "Length\tL"), Tuple.Create(Tool.Angle, "Angle\tA"), Tuple.Create(Tool.Cobb, "Cobb angle\tB"), Tuple.Create(Tool.Ellipse, "Ellipse area and density\tE"), Tuple.Create(Tool.Box, "Rectangle area and density\tO"), Tuple.Create(Tool.Probe, "Value at a point\tV"), Tuple.Create(Tool.Arrow, "Arrow with note\tN"), Tuple.Create(Tool.Text, "Text\tT") })
         {
             var parts = t.Item2.Split('\t'); var tool_ = t.Item1;
@@ -103,6 +103,7 @@ class ViewerPanel : Panel
         Sub(view, "Full screen", "F11", main.FullScreen); Sub(view, "Next key image", "J", NextKey); Sub(view, "Cine speed...", "", CineSpeed); Sub(view, "DICOM tags...", "", ShowTags);
 
         var save = Menu("Save", "Save, copy or print what you see");
+        Sub(save, "Measurements and key images", "Ctrl+S", main.SaveNow); save.DropDownItems.Add(new ToolStripSeparator());
         Sub(save, "Copy this view", "Ctrl+C", CopyPicture); Sub(save, "This view as a picture...", "", SavePicture); Sub(save, "Key images of this series as pictures...", "", SaveKeys); Sub(save, "Print this view...", "Ctrl+P", Print);
 
         var help = Do("Keys", "Mouse and keyboard help", () => Dialog.Tell(FindForm(), "Mouse and keyboard", HelpText)); help.Alignment = ToolStripItemAlignment.Right; bar.Items.Add(help);
@@ -116,7 +117,7 @@ class ViewerPanel : Panel
         ThreadPool.QueueUserWorkItem(s => Thumbnails());
     }
 
-    const string HelpText = "MOUSE\nLeft button: the chosen tool\nRight button: brightness and contrast\nMiddle button: move the image\nWheel: next or previous image\nCtrl + wheel: zoom\nDouble-click: enlarge one view, or go back\n\nKEYBOARD\nUp / Down: previous or next image (Page Up / Down: ten at a time)\nHome / End: first or last image\nLeft / Right: previous or next series\n1 to 9: brightness presets, 0: from the file\nSpace: play or stop\nS scroll, W window, Z zoom, P pan, M magnify, X locate\nL length, A angle, B Cobb, E ellipse, O rectangle, V value, N arrow, T text\nDel: delete the selected measurement, Esc: cancel\nI invert, F flip, . and , turn, R reset, H hide text\nK mark key image, J next key image\nCtrl + O: open files, Ctrl + C: copy the view, Ctrl + P: print, F11: full screen\n\nMeasurements and key images are kept until you close the app. To keep them, save or print the view.\n\nAngles: drag the first line, then click the third point. Cobb: drag the first line, then click both ends of the second line.\n\nLinked scrolling only follows views that share the same scan position. Otherwise it moves by the same number of images.";
+    const string HelpText = "MOUSE\nLeft button: the chosen tool\nRight button: brightness and contrast\nMiddle button: move the image\nWheel: next or previous image\nCtrl + wheel: zoom\nDouble-click: enlarge one view, or go back\n\nKEYBOARD\nUp / Down: previous or next image (Page Up / Down: ten at a time)\nHome / End: first or last image\nLeft / Right: previous or next series\n1 to 9: brightness presets, 0: from the file\nSpace: play or stop\nS scroll, W window, Z zoom, P pan, M magnify, X locate\nL length, A angle, B Cobb, E ellipse, O rectangle, V value, N arrow, T text\nDel: delete the selected measurement, Esc: cancel\nI invert, F flip, . and , turn, R reset, H hide text\nK mark key image, J next key image\nCtrl + O: open files, Ctrl + C: copy the view, Ctrl + P: print, F11: full screen\n\nCtrl + S: save measurements and key images. They go in a small file of their own and come back when you open the scans again.\n\nAngles: drag the first line, then click the third point. Cobb: drag the first line, then click both ends of the second line.\n\nLinked scrolling only follows views that share the same scan position. Otherwise it moves by the same number of images.";
 
     // ---- Toolbar ----
 
@@ -267,7 +268,7 @@ class ViewerPanel : Panel
         if (need > (long)(new Microsoft.VisualBasic.Devices.ComputerInfo().TotalPhysicalMemory * 0.8)) throw new DicomException("This series needs more memory than this computer has.");
         Parallel.ForEach(items, new ParallelOptions { MaxDegreeOfParallelism = Math.Max(1, Math.Min(6, Environment.ProcessorCount - 1)), CancellationToken = closing.Token }, i =>
         {
-            try { var file = DicomFile.Read(i.Read()); var f = FrameReader.Read(file, i); lock (frames) { frames.AddRange(f); if (i == items[0]) rate = FrameRate(file.Data); } }
+            try { var file = DicomFile.Read(i.Read()); var f = FrameReader.Read(file, i); studies.Register(f, i); lock (frames) { frames.AddRange(f); if (i == items[0]) rate = FrameRate(file.Data); } }
             catch (DicomException e) { lock (errors) errors.Add(e.Message); }
             catch (InvalidDataException) { lock (errors) errors.Add("The image data is damaged."); }
             catch (IOException e) { lock (errors) errors.Add(e.Message); }
@@ -414,7 +415,7 @@ class ViewerPanel : Panel
         string t = Dialog.Input(FindForm(), title, "True length of the selected line, in mm:", ""); double real; if (t == null) return;
         if (!double.TryParse(t, out real) || real <= 0 || real > 10000) { Dialog.Tell(FindForm(), title, "Type a number of millimeters, such as 25."); return; }
         SetScale(f, m, real); for (int i = 0; i < v.Stack.Count; i++) { var o = v.Stack[i]; if (o != f && o.Source == f.Source) { o.SpX = f.SpX; o.SpY = f.SpY; o.SpacingNote = f.SpacingNote; } }   // the other frames of the same file
-        foreach (var o in Views) o.Invalidate();
+        studies.KeepScale(f); foreach (var o in Views) o.Invalidate();
     }
 
     public static void SetScale(Frame f, Mark m, double real)

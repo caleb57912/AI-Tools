@@ -18,6 +18,7 @@ The app is C# with Windows Forms. It uses only what comes with Windows, with no 
 | [`Dicom.cs`](Dicom.cs), [`DicomNames.cs`](DicomNames.cs) | Reads the DICOM format |
 | [`Codecs.cs`](Codecs.cs), [`Jpeg2000.cs`](Jpeg2000.cs) | RLE, JPEG, lossless JPEG, JPEG-LS and JPEG 2000 |
 | [`Imaging.cs`](Imaging.cs), [`Measure.cs`](Measure.cs) | Pixels, SUV, series order, three-plane rebuilds and measurements |
+| [`Measurements.cs`](Measurements.cs) | Saves measurements in a file of their own and reads them back |
 | [`Viewport.cs`](Viewport.cs), [`Viewer.cs`](Viewer.cs) | The viewer |
 | [`StudyList.cs`](StudyList.cs), [`Documents.cs`](Documents.cs) | The list of open studies, reports and PDFs |
 | [`MainForm.cs`](MainForm.cs), [`Theme.cs`](Theme.cs) | Main window and colors |
