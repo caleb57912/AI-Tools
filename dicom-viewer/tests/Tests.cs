@@ -168,7 +168,7 @@ static partial class Tests
 
     static byte[] Pet(Action<Writer> more, string weight = "70", string basis = "START", string series = "100000", string taken = "101500")
     {
-        return Samples.Simple("1.2.50", "PT", 2, 1, 1, "MONOCHROME2", 16, 16, Le(10000, 0), w => { w.T(0x00080021, "DA", "20260214").T(0x00080022, "DA", "20260214").T(0x00080031, "TM", series).T(0x00080032, "TM", taken).T(0x00101030, "DS", weight).T(0x00280051, "CS", "DECY\\ATTN\\DECAY").T(0x00281052, "DS", "0").T(0x00281053, "DS", "2").T(0x00281050, "DS", "10000").T(0x00281051, "DS", "20000").T(0x00541001, "CS", "BQML").T(0x00541102, "CS", basis).SQ(0x00540016, false, new Writer().T(0x00181072, "TM", "090000.00").T(0x00181074, "DS", "370000000").T(0x00181075, "DS", "6586.2")); if (more != null) more(w); });
+        return Samples.Simple("1.2.50", "PT", 2, 1, 1, "MONOCHROME2", 16, 16, Le(10000, 0), w => { w.T(0x00080021, "DA", "20260214").T(0x00080022, "DA", "20260214").T(0x00080031, "TM", series).T(0x00080032, "TM", taken).T(0x00101030, "DS", weight).T(0x00280051, "CS", "DECY\\ATTN\\SCAT").T(0x00281052, "DS", "0").T(0x00281053, "DS", "2").T(0x00281050, "DS", "10000").T(0x00281051, "DS", "20000").T(0x00541001, "CS", "BQML").T(0x00541102, "CS", basis).SQ(0x00540016, false, new Writer().T(0x00181072, "TM", "090000.00").T(0x00181074, "DS", "370000000").T(0x00181075, "DS", "6586.2")); if (more != null) more(w); });
     }
 
     static void Extras()

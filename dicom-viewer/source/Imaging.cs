@@ -442,7 +442,7 @@ static class FrameReader
     public static double SuvFactor(Dataset d)
     {
         var dose = d.FirstItem(0x00540016); double weight = d.Number(0x00101030, 0); if (dose == null || weight <= 0) return 0;
-        string corrected = d.Text(0x00280051), basis = d.First(0x00541102); if (!corrected.Contains("ATTN") || !corrected.Contains("DECAY")) return 0;
+        string corrected = d.Text(0x00280051), basis = d.First(0x00541102); if (!corrected.Contains("ATTN") || !corrected.Contains("DECY") && !corrected.Contains("DECAY")) return 0;   // the standard spelling is DECY
         double given = dose.Number(0x00181074, 0), half = dose.Number(0x00181075, 0); if (given <= 0) return 0;
         if (basis == "ADMIN") return weight * 1000 / given; if (basis != "START" || half <= 0) return 0;
         DateTime scan = Moment(d.First(0x00080021) + d.First(0x00080031)), taken = Moment(d.First(0x00080022) + d.First(0x00080032)), start = Moment(dose.First(0x00181078)); if (start == DateTime.MinValue) start = Moment(d.First(0x00080021) + dose.First(0x00181072));
