@@ -39,8 +39,11 @@ Pick a tool below. Each one has its own page that explains what it does, how to 
 <a href="dicom-viewer/"><img src="dicom-viewer/images/viewer.png" alt="DICOM Viewer showing measurements on a made-up CT scan" width="720"></a>
 
 - 📂 **Opens scans** from folders, CDs and zip files, and never changes them
-- 📏 **Reads like a workstation**, with measurements, three planes and side-by-side comparison
+- 📏 **Measures as you drag**, and can save your measurements for next time
+- 🧭 **Compares and rebuilds**, with older scans side by side and views from three directions
 - 🔌 **Works offline**, so scans never leave your computer
+
+It is not a certified medical device, so do not use it as the only basis for a diagnosis.
 
 | I want to... | Go to |
 |---|---|
