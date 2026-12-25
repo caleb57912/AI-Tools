@@ -39,6 +39,7 @@ Pick a tool below. Each one has its own page that explains what it does, how to 
 <a href="dicom-viewer/"><img src="dicom-viewer/images/viewer.png" alt="DICOM Viewer showing measurements on a made-up CT scan" width="720"></a>
 
 - 📂 **Opens scans** from folders, CDs and zip files, and never changes them
+- 🎓 **Has practice scans built in**, so you can learn it without a real patient's images
 - 📏 **Measures as you drag**, and can save your measurements for next time
 - 🧭 **Compares and rebuilds**, with older scans side by side and views from three directions
 - 🔌 **Works offline**, so scans never leave your computer
@@ -48,7 +49,7 @@ It is not a certified medical device, so do not use it as the only basis for a d
 | I want to... | Go to |
 |---|---|
 | See what it does | [**DICOM Viewer →**](dicom-viewer/) |
-| Get it for Windows | [**⬇️ Download the app**](https://github.com/caleb57912/AI-Tools/releases/download/dicom-viewer-v1.3.0/DicomViewer.exe) |
+| Get it for Windows | [**⬇️ Download the app**](https://github.com/caleb57912/AI-Tools/releases/download/dicom-viewer-v1.4.0/DicomViewer.exe) |
 | Follow the steps with pictures | [**How to use it →**](dicom-viewer/how-to-use/) |
 | Read the code | [**Source code →**](dicom-viewer/source/) |
 

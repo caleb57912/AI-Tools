@@ -5,7 +5,7 @@
 /r:System.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll /r:Microsoft.VisualBasic.dll
 /r:System.IO.Compression.dll /r:System.Runtime.dll /r:System.Runtime.InteropServices.WindowsRuntime.dll /r:System.Runtime.WindowsRuntime.dll
 /r:Windows.Foundation.winmd /r:Windows.Data.winmd /r:Windows.Storage.winmd
-/resource:app.ico,app.ico /resource:..\tests\jpeg2000.zip,jpeg2000.zip
+/resource:app.ico,app.ico /resource:practice.zip,practice.zip /resource:..\tests\jpeg2000.zip,jpeg2000.zip
 
 /target:exe /main:Tests
 /out:..\bin\Tests.exe

@@ -69,6 +69,8 @@ jobs:
             ''
             '**Download `DicomViewer.exe` and open it.** There is nothing to install, and it works offline.'
             ''
+            'New to it? Click **Try a practice scan**. Nine kinds of computer-made scans are built in. `DICOM-Practice-Scans.zip` holds the same scans as files, to practice opening them.'
+            ''
             '- **Not a certified medical device.** Do not use it as the only basis for a diagnosis.'
             '- **Only tested on made-up scans so far,** not on files from real scanners.'
             '- **Not code-signed,** so Windows may show a warning the first time.'
@@ -77,5 +79,6 @@ jobs:
             ''
             "SHA-256 of ``DicomViewer.exe``: ``$hash``"
           ) | Set-Content notes.md
-          gh release create $env:GITHUB_REF_NAME $env:EXE --title "DICOM Viewer $version" --notes-file notes.md --verify-tag
+          Copy-Item dicom-viewer/source/practice.zip DICOM-Practice-Scans.zip
+          gh release create $env:GITHUB_REF_NAME $env:EXE DICOM-Practice-Scans.zip --title "DICOM Viewer $version" --notes-file notes.md --verify-tag
           if ($LASTEXITCODE) { exit $LASTEXITCODE }

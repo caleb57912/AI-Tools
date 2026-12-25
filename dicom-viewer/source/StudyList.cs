@@ -42,7 +42,7 @@ class StudyListPanel : Panel
     {
         this.studies = studies; this.main = main; Dock = DockStyle.Fill; BackColor = Theme.Back; Font = Theme.Text;
         var top = Theme.Flow(false); top.Dock = DockStyle.Top; top.BackColor = Theme.Panel; top.Padding = new Padding(Theme.S(10), Theme.S(6), Theme.S(10), Theme.S(6));
-        top.Controls.Add(Theme.Button("Open files", true, main.PickFiles)); top.Controls.Add(Theme.Button("Open folder or CD", true, main.PickFolder)); top.Controls.Add(Theme.Button("View images", false, OpenSelected)); top.Controls.Add(Theme.Button("Close all", false, () => { if (main.KeepMarks()) { studies.Clear(); Fill(); } }));
+        top.Controls.Add(Theme.Button("Open files", true, main.PickFiles)); top.Controls.Add(Theme.Button("Open folder or CD", true, main.PickFolder)); top.Controls.Add(Theme.Button("Try a practice scan", false, main.PickPractice)); top.Controls.Add(Theme.Button("View images", false, OpenSelected)); top.Controls.Add(Theme.Button("Close all", false, () => { if (main.KeepMarks()) { studies.Clear(); Fill(); } }));
 
         var find = Theme.Flow(false); find.Dock = DockStyle.Top; find.Padding = new Padding(Theme.S(10), Theme.S(8), 0, 0);
         var tip = Theme.Label("Search", Theme.Text, Theme.Muted, 0); tip.Margin = new Padding(0, Theme.S(7), Theme.S(8), 0); find.Controls.Add(tip); find.Controls.Add(search); status.Margin = new Padding(Theme.S(12), Theme.S(9), 0, 0); find.Controls.Add(status);
@@ -66,7 +66,7 @@ class StudyListPanel : Panel
         List.BeginUpdate(); List.Items.Clear();
         foreach (var g in shown) { var i = g[0]; List.Items.Add(new ListViewItem(new[] { i.Patient == "" ? "(no name)" : i.Patient, i.PatientId, i.Birth, (i.StudyDate + "  " + i.StudyTime).Trim(), Types(g), i.StudyText, i.Accession, g.Sum(x => x.Frames).ToString() }) { Tag = Studies.Group(i), Selected = Studies.Group(i) == keep }); }
         if (List.SelectedIndices.Count == 0 && List.Items.Count > 0) List.Items[0].Selected = true;
-        List.EndUpdate(); List.Visible = shown.Count > 0; empty.Visible = shown.Count == 0; empty.Text = studies.Items.Count == 0 ? "Drag scans, a folder or a zip file into this window,\nor click Open files." : "No studies match your search.";
+        List.EndUpdate(); List.Visible = shown.Count > 0; empty.Visible = shown.Count == 0; empty.Text = studies.Items.Count == 0 ? "Drag scans, a folder or a zip file into this window,\nor click Open files.\n\nNo scans yet? Click Try a practice scan." : "No studies match your search.";
         status.Text = studies.Items.Count == 0 ? "" : shown.Count + (shown.Count == 1 ? " study" : " studies"); FillReports();
     }
 

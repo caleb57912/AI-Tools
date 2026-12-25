@@ -57,7 +57,7 @@ class ViewerPanel : Panel
     {
         this.studies = studies; this.main = main; marks = studies.Marks; keys = studies.Keys; Dock = DockStyle.Fill; BackColor = Color.Black; Font = Theme.Text;
 
-        var open = Menu("Open", "Open more scans"); Sub(open, "Files...", "Ctrl+O", main.PickFiles); Sub(open, "Folder or CD...", "Ctrl+Shift+O", main.PickFolder);
+        var open = Menu("Open", "Open more scans"); Sub(open, "Files...", "Ctrl+O", main.PickFiles); Sub(open, "Folder or CD...", "Ctrl+Shift+O", main.PickFolder); open.DropDownItems.Add(new ToolStripSeparator()); Sub(open, "Practice scan...", "", main.PickPractice);
         bar.Items.Add(Do("Studies", "Back to the list of open studies (Backspace)", main.ShowList)); bar.Items.Add(new ToolStripSeparator());
         ToolButton(Tool.Scroll, "Scroll", "Drag up or down to move through images (S)"); ToolButton(Tool.Window, "Window", "Drag to change brightness and contrast (W). The right mouse button always does this");
         ToolButton(Tool.Zoom, "Zoom", "Drag up or down to zoom (Z), or hold Ctrl and turn the wheel"); ToolButton(Tool.Pan, "Pan", "Drag to move the image (P). The middle mouse button always does this");

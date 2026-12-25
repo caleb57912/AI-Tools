@@ -14,13 +14,14 @@ class Item
     public string Path = ""; public int Entry = -1;   // Entry: position inside a zip file, or -1
     public long Size;
 
+    public bool Practice { get { return Path == PracticeScan.Path; } }
     public string Id { get { return Path + (Entry < 0 ? "" : "|" + Entry); } }
 
     public byte[] Read()
     {
         try
         {
-            using (var f = new FileStream(Path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+            using (var f = Practice ? PracticeScan.Open() : new FileStream(Path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
             {
                 if (Entry < 0) return Take(f, f.Length, int.MaxValue, true);
                 using (var zip = new ZipArchive(f, ZipArchiveMode.Read))
@@ -116,13 +117,16 @@ partial class Studies
         foreach (var d in folders) { string[] files; try { files = Directory.GetFiles(d); } catch (IOException) { continue; } catch (UnauthorizedAccessException) { continue; } foreach (var f in files) if (IsMarks(f)) yield return f; }
     }
 
-    void Zip(Stream file, string path, OpenResult r, Action<string> say, Func<bool> stop)
+    // One of the scans that come with the app
+    public OpenResult OpenPractice(PracticeScan scan, Action<string> say, Func<bool> stop) { var r = new OpenResult(); using (var f = PracticeScan.Open()) Zip(f, PracticeScan.Path, r, say, stop, scan.Folder + "/"); return r; }
+
+    void Zip(Stream file, string path, OpenResult r, Action<string> say, Func<bool> stop, string only = "")
     {
         using (var zip = new ZipArchive(file, ZipArchiveMode.Read))
             for (int n = 0; n < zip.Entries.Count; n++)
             {
                 var entry = zip.Entries[n]; if (stop()) { r.Stopped = true; return; }
-                if (entry.Name == "" || entry.Name.ToUpperInvariant() == "DICOMDIR") continue;
+                if (!entry.FullName.StartsWith(only, StringComparison.Ordinal)) continue; if (entry.Name == "" || entry.Name.ToUpperInvariant() == "DICOMDIR") continue;
                 say(r.Found.Count + " found. Reading " + entry.Name); string label = Path.GetFileName(path) + " > " + entry.FullName;
                 try { if (IsMarks(entry.Name)) { using (var s = entry.Open()) r.MarksFiles.Add(ParseMarks(Item.Take(s, Math.Min(entry.Length, LargestMarksFile), LargestMarksFile, false))); continue; } One(() => entry.Open(), entry.Length, new Item { Name = entry.Name, Path = path, Entry = n }, label, r); }
                 catch (InvalidDataException) { r.Problems.Add(label + ": damaged or password-protected"); }

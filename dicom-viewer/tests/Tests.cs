@@ -22,6 +22,7 @@ static partial class Tests
 
     static int Main(string[] args)
     {
+        if (args.Length == 3 && args[0] == "practice") { PracticeScans.Make(args[1], args[2]); return 0; }
         work = Path.GetFullPath(args.Length > 0 ? args[0] : "test-output"); if (Directory.Exists(work)) { Console.WriteLine("Choose a folder that doesn't exist yet: " + work); return 2; }
         if (args.Contains("ui")) { Directory.CreateDirectory(work); var t = new Thread(() => Part("Windows", Ui)); t.SetApartmentState(ApartmentState.STA); t.Start(); t.Join(); Console.WriteLine(passed + " passed, " + failed + " failed"); Console.Out.Flush(); Environment.Exit(failed); }
         Directory.CreateDirectory(work); Console.WriteLine(Environment.MachineName + "  " + Environment.OSVersion + "  " + Theme.AppName + " " + Theme.Version);

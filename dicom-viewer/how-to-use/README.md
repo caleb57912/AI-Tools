@@ -8,6 +8,14 @@
 
 ---
 
+## Start with a practice scan
+
+Click **Try a practice scan**, then pick a type. Each one suggests something to try. They were made by a computer and show no real patient.
+
+![The practice scans that come with the app](../images/practice.png)
+
+In the viewer, they are under **Open → Practice scan**. To practice opening files too, download [the same scans as a zip file](https://github.com/caleb57912/AI-Tools/releases/download/dicom-viewer-v1.4.0/DICOM-Practice-Scans.zip) and drag it into the window.
+
 ## 1. Open your scans
 
 Drag files, a folder or a zip file into the window. You can also click **Open files**, or **Open folder or CD** for a whole disc.

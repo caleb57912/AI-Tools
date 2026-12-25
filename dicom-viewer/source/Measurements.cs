@@ -80,7 +80,7 @@ partial class Studies
     // The folder that holds the whole study, so the measurements are found again when it is opened
     public string Folder(Item patient)
     {
-        string best = null;
+        string best = null; if (patient.Practice) return Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
         foreach (var i in Items.Where(i => Group(i) == Group(patient))) { string d = Path.GetDirectoryName(Path.GetFullPath(i.Path)); if (best == null) best = d; while (best != null && !(d + "\\").StartsWith(best.TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase)) best = Path.GetDirectoryName(best); }
         try { if (best != null && Directory.Exists(best) && (best.StartsWith("\\\\") || new DriveInfo(best).DriveType != DriveType.CDRom)) return best; } catch (ArgumentException) { }
         return Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);

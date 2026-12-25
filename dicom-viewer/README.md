@@ -4,7 +4,7 @@
 
 **Opens medical scans from a disc, folder or zip file, with the tools for reading them.**
 
-[<img src="https://img.shields.io/badge/⬇_Download_for_Windows-2EA043?style=for-the-badge" alt="Download for Windows" height="40">](https://github.com/caleb57912/AI-Tools/releases/download/dicom-viewer-v1.3.0/DicomViewer.exe)
+[<img src="https://img.shields.io/badge/⬇_Download_for_Windows-2EA043?style=for-the-badge" alt="Download for Windows" height="40">](https://github.com/caleb57912/AI-Tools/releases/download/dicom-viewer-v1.4.0/DicomViewer.exe)
 
 Free · Nothing to install · Works offline
 
@@ -27,10 +27,13 @@ Scans arrive on a CD or as a folder of files that Windows can't show. Drop them 
 
 *All pictures here use a computer-made test scan and a made-up patient.*
 
+**No scans yet?** Click **Try a practice scan** in the app. It shows no real patient, so you can try anything.
+
 ## ✨ What you get
 
 | | |
 |---|---|
+| 🎓 **Practice scans** | Nine kinds of made-up scans are built in: CT, MRI, X-ray, mammogram, ultrasound, angiogram, PET, bone scan and photo |
 | 📂 **Easy opening** | Files, whole folders, CDs, USB drives and zip files. Drag them in, or use **Open** |
 | 🗜️ **Compressed scans** | Opens JPEG, lossless JPEG, JPEG-LS, JPEG 2000 and RLE images |
 | 🩻 **A full viewer** | Scroll, window, zoom, pan, magnify, CT presets, up to nine views, cine, rotate and flip |

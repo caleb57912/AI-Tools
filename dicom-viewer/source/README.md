@@ -19,6 +19,7 @@ The app is C# with Windows Forms. It uses only what comes with Windows, with no 
 | [`Codecs.cs`](Codecs.cs), [`Jpeg2000.cs`](Jpeg2000.cs) | RLE, JPEG, lossless JPEG, JPEG-LS and JPEG 2000 |
 | [`Imaging.cs`](Imaging.cs), [`Measure.cs`](Measure.cs) | Pixels, SUV, series order, three-plane rebuilds and measurements |
 | [`Measurements.cs`](Measurements.cs) | Saves measurements in a file of their own and reads them back |
+| [`Practice.cs`](Practice.cs), `practice.zip` | The practice scans that come with the app |
 | [`Viewport.cs`](Viewport.cs), [`Viewer.cs`](Viewer.cs) | The viewer |
 | [`StudyList.cs`](StudyList.cs), [`Documents.cs`](Documents.cs) | The list of open studies, reports and PDFs |
 | [`MainForm.cs`](MainForm.cs), [`Theme.cs`](Theme.cs) | Main window and colors |
@@ -40,6 +41,8 @@ The app and tests are saved in `dicom-viewer\bin`. Give the tests a new folder t
 ```powershell
 ..\bin\Tests.exe C:\Temp\viewer-test
 ```
+
+The practice scans are computed by [`PracticeScans.cs`](../tests/PracticeScans.cs), so no real patient is in them. To make them again, run `..\bin\Tests.exe practice <new folder> <path to opj_compress.exe>`.
 
 To run one part, add its name: `opening`, `images`, `damaged` or `windows`.
 
