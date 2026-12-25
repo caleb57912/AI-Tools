@@ -4,7 +4,7 @@
 
 **Free, simple tools I built with AI to solve everyday computer headaches.**
 
-<img src="https://img.shields.io/badge/Tools-1_available-2EA043?style=for-the-badge">
+<img src="https://img.shields.io/badge/Tools-2_available-2EA043?style=for-the-badge">
 <img src="https://img.shields.io/badge/Built_with-Claude-D97757?style=for-the-badge&logo=claude&logoColor=white">
 <img src="https://img.shields.io/badge/Price-Free-0A7E8C?style=for-the-badge">
 
@@ -31,6 +31,22 @@ Pick a tool below. Each one has its own page that explains what it does, how to 
 | Follow the steps with pictures | [**How to use it →**](password-cleanup-tool/how-to-use/) |
 | Use it on a Mac or Linux computer | [**Browser version →**](password-cleanup-tool/browser-version/) |
 | Read the code | [**Source code →**](password-cleanup-tool/source/) |
+
+## 🩻 DICOM Vault
+
+**Medical scans sitting in an open folder? This keeps them encrypted, with a viewer built for reading them.**
+
+<a href="dicom-vault/"><img src="dicom-vault/images/viewer.png" alt="DICOM Vault showing measurements on a made-up CT scan" width="720"></a>
+
+- 🔒 **Encrypts everything**, including patient names, reports and notes
+- 📏 **Reads like a workstation**, with measurements, three planes and side-by-side comparison
+- 🔌 **Works offline**, so scans never leave your computer
+
+| I want to... | Go to |
+|---|---|
+| See what it does | [**DICOM Vault →**](dicom-vault/) |
+| Follow the steps with pictures | [**How to use it →**](dicom-vault/how-to-use/) |
+| Read the code | [**Source code →**](dicom-vault/source/) |
 
 ## 💡 How these are made
 
