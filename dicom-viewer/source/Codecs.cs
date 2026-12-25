@@ -2,7 +2,7 @@ using System;
 using System.Collections.Generic;
 
 // Decoders for compressed DICOM images. Each returns one array of samples per color channel.
-class Planes { public int Width, Height, Precision; public int[][] Data; public bool ColorIsYbr, ColorIsRgb; }
+class Planes { public int Width, Height, Precision; public int[][] Data; public bool ColorIsYbr, ColorIsRgb, Signed; }
 
 static class Rle
 {

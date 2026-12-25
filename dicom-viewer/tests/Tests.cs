@@ -28,7 +28,7 @@ static partial class Tests
         // Groups don't depend on each other, so they can run at the same time in different folders
         string only = args.Length > 1 && args[1] != "visible" ? args[1] : "all"; Func<string, bool> run = g => only == "all" || only == g;
         if (run("opening")) Part("Opening", Opening);
-        if (run("images")) { Part("DICOM reading", Reading); Part("Compressed images", Codecs); Part("Picture and measurements", Pictures); Part("PET, colors, scale and cine", Extras); Part("MPR", MprTests); }
+        if (run("images")) { Part("DICOM reading", Reading); Part("Compressed images", Codecs); Part("JPEG 2000", Wavelets); Part("Picture and measurements", Pictures); Part("PET, colors, scale and cine", Extras); Part("MPR", MprTests); }
         if (run("damaged")) Part("Damaged files", Fuzz);
         if (run("windows")) { Console.Out.Flush(); int bad = RunWindows(args.Contains("visible")); if (bad != 0) failed += Math.Max(1, bad); }
         Console.WriteLine("\n" + passed + " passed in this part, " + failed + " failed in total"); return failed == 0 ? 0 : 1;
@@ -48,7 +48,7 @@ static partial class Tests
         Ok("Not fooled by other files", Throws<DicomException>(() => DicomFile.Read(Encoding.ASCII.GetBytes(new string('x', 500)))) && !DicomFile.LooksLikeDicom(Encoding.ASCII.GetBytes("%PDF-1.4 something longer"), 24));
         var d = new Dataset(); d.Charset = DicomText.Charsets("ISO_IR 192"); d.Elements[0x00100010] = new Element { Tag = 0x00100010, VR = "PN", Data = Encoding.UTF8.GetBytes("Müller^Zoë") }; Ok("Accents in names (UTF-8)", DicomText.Name(d.Text(0x00100010)) == "Müller, Zoë"); d.Charset = DicomText.Charsets("ISO_IR 144"); d.Elements[0x00100010].Data = Encoding.GetEncoding("iso-8859-5").GetBytes("Люкceмбypг"); Ok("Cyrillic names", d.Text(0x00100010) == "Люкceмбypг");
         d.Charset = DicomText.Charsets("\\ISO 2022 IR 87"); d.Elements[0x00100010].Data = Encoding.GetEncoding("iso-2022-jp").GetBytes("山田"); Ok("Japanese names", d.Text(0x00100010) == "山田", d.Text(0x00100010));
-        Ok("JPEG 2000 gives a clear message", Throws<DicomException>(() => One(Samples.Simple("1.2.3", "CT", 8, 8, 1, "MONOCHROME2", 16, 16, new byte[20], null, "1.2.840.10008.1.2.4.90", true))));
+        Ok("High-throughput JPEG 2000 gives a clear message", Throws<DicomException>(() => One(Samples.Simple("1.2.3", "CT", 8, 8, 1, "MONOCHROME2", 16, 16, new byte[20], null, "1.2.840.10008.1.2.4.201", true))));
     }
 
     static void Codecs()
@@ -65,6 +65,28 @@ static partial class Tests
             g.FillRectangle(brush, 0, 0, 93, 71); g.FillEllipse(Brushes.SeaGreen, 20, 15, 40, 40); var jpg = Encoders.Windows(b, 95); var f = One(Samples.Simple("1.2.4", "US", 93, 71, 3, "YBR_FULL_422", 8, 8, jpg, null, Samples.Baseline, true));
             using (var mine = f.Render(0, 1, false, false, false)) using (var s = new MemoryStream(jpg)) using (var theirs = new Bitmap(s)) { double sum = 0; int worst = 0; for (int y = 0; y < 71; y++) for (int x = 0; x < 93; x++) { Color p = mine.GetPixel(x, y), q = theirs.GetPixel(x, y); int e = Math.Max(Math.Abs(p.R - q.R), Math.Max(Math.Abs(p.G - q.G), Math.Abs(p.B - q.B))); sum += e; worst = Math.Max(worst, e); } Ok("Lossy color JPEG looks the same as in Windows (average difference " + (sum / 93 / 71).ToString("0.00") + " of 255)", sum / 93 / 71 < 2.5, "worst " + worst); }
         }
+    }
+
+    // Files made with OpenJPEG 2.5.4 from computer-made pictures, with the pixels that OpenJPEG reads back from them
+    static Dictionary<string, byte[]> Set()
+    {
+        using (var s = typeof(Tests).Assembly.GetManifestResourceStream("jpeg2000.zip")) using (var z = new System.IO.Compression.ZipArchive(s)) return z.Entries.ToDictionary(e => e.FullName, e => { using (var o = e.Open()) using (var m = new MemoryStream()) { o.CopyTo(m); return m.ToArray(); } });
+    }
+
+    static void Wavelets()
+    {
+        const string Uid = "1.2.840.10008.1.2.4.90"; var set = Set(); Ok("The test set is complete", set.Count == 32);
+        foreach (var file in set.Where(x => x.Key.EndsWith(".j2k")))
+        {
+            var p = file.Key.Substring(0, file.Key.Length - 4).Split(' '); int w = int.Parse(p[1]), h = int.Parse(p[2]), comps = int.Parse(p[3]), bits = int.Parse(p[4]), n = w * h, worst = 0; var want = set[file.Key.Replace(".j2k", ".raw")];
+            var got = Jpeg2000.Decode(file.Value, w, h).Data; for (int c = 0; c < comps; c++) for (int i = 0; i < n; i++) { int at = c * n + i, v = bits == 8 ? want[at] : p[5] == "s" ? BitConverter.ToInt16(want, at * 2) : (int)BitConverter.ToUInt16(want, at * 2); worst = Math.Max(worst, Math.Abs(v - got[c][i])); }
+            Ok("Matches OpenJPEG: " + p[0] + (p[6] == "exact" ? ", exactly" : ", within 1"), worst <= (p[6] == "exact" ? 0 : 1), "off by " + worst);
+        }
+        Func<string, KeyValuePair<string, byte[]>> pick = name => set.First(x => x.Key.StartsWith(name + " ") && x.Key.EndsWith(".j2k")); Func<string, byte[]> raw = name => set[pick(name).Key.Replace(".j2k", ".raw")];
+        var signed = One(Samples.Simple("1.2.70", "CT", 61, 47, 1, "MONOCHROME2", 16, 12, pick("lossless-signed").Value, null, Uid, true)); Ok("Negative values stay negative", Enumerable.Range(0, 61 * 47).All(i => signed.Stored(i) == BitConverter.ToInt16(raw("lossless-signed"), i * 2)) && Enumerable.Range(0, 61 * 47).Any(i => signed.Stored(i) < 0));
+        foreach (var kind in new[] { "lossless-color|YBR_RCT", "lossless-color-unmixed|RGB" }) { var k = kind.Split('|'); var f = One(Samples.Simple("1.2.71", "US", 61, 47, 3, k[1], 8, 8, pick(k[0]).Value, null, Uid, true)); var r = raw(k[0]); int n = 61 * 47; Ok("Colors are right: " + k[1], Enumerable.Range(0, n).All(i => (f.Rgb[i] & 0xFFFFFF) == (r[i] << 16 | r[n + i] << 8 | r[2 * n + i]))); }
+        byte[] a = pick("lossless-16").Value, b = pick("bypass").Value; var two = FrameReader.Read(DicomFile.Read(Samples.Simple("1.2.72", "MR", 61, 47, 1, "MONOCHROME2", 16, 16, null, null, Uid, true, 2, new[] { a.Take(1000).ToArray(), a.Skip(1000).ToArray(), b })), null); Ok("Frames split over several pieces, without a table", two.Count == 2 && two[0].Raw.SequenceEqual(raw("lossless-16").Where((x, i) => i % 2 == 0).Select((x, i) => BitConverter.ToUInt16(raw("lossless-16"), i * 2))) && two[1].Raw.Length == 61 * 47);
+        Ok("A shortened file is refused, not shown with parts missing", Throws<DicomException>(() => Jpeg2000.Decode(a.Take(a.Length * 2 / 3).ToArray(), 61, 47))); Ok("A size that doesn't match is refused", Throws<DicomException>(() => Jpeg2000.Decode(a, 60, 47)));
     }
 
     static byte[] Le(params int[] v) { return v.SelectMany(x => BitConverter.GetBytes((ushort)x)).ToArray(); }
@@ -169,6 +191,14 @@ static partial class Tests
             {
                 var b = (byte[])good.Clone(); int hits = 1 + rnd.Next(12); for (int h = 0; h < hits; h++) b[132 + rnd.Next(n % 2 == 0 ? Math.Min(1400, b.Length - 132) : b.Length - 132)] = (byte)rnd.Next(256); if (n % 5 == 0) b = b.Take(140 + rnd.Next(b.Length - 140)).ToArray(); long t = clock.ElapsedMilliseconds; ran++;
                 try { FrameReader.Read(DicomFile.Read(b), null); } catch (DicomException) { } catch (InvalidDataException) { } catch (Exception e) { odd++; if (first == "") first = kind + ": " + e; } slowest = Math.Max(slowest, clock.ElapsedMilliseconds - t);
+            }
+        }
+        foreach (var good in Set().Where(x => x.Key.EndsWith(".j2k") && !x.Key.StartsWith("few")))
+        {
+            var p = good.Key.Split(' '); for (int n = 0; n < 120; n++)
+            {
+                var b = (byte[])good.Value.Clone(); int hits = 1 + rnd.Next(6); for (int h = 0; h < hits; h++) b[rnd.Next(n % 2 == 0 ? Math.Min(160, b.Length) : b.Length)] = (byte)rnd.Next(256); if (n % 5 == 0) b = b.Take(rnd.Next(b.Length)).ToArray(); long t = clock.ElapsedMilliseconds; ran++;
+                int comps = int.Parse(p[3]), bits = int.Parse(p[4]); try { FrameReader.Read(DicomFile.Read(Samples.Simple("1.2.73", "CT", 61, 47, comps, comps == 3 ? "RGB" : "MONOCHROME2", bits > 8 ? 16 : 8, bits, b, null, "1.2.840.10008.1.2.4.90", true)), null); } catch (DicomException) { } catch (Exception e) { odd++; if (first == "") first = good.Key + ": " + e; } slowest = Math.Max(slowest, clock.ElapsedMilliseconds - t);
             }
         }
         Ok(ran + " damaged files: each one opened or was refused cleanly", odd == 0, odd + " other errors, first: " + first); 

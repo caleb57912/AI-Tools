@@ -151,7 +151,7 @@ static class FrameReader
     public static bool CanShow(string uid)
     {
         string n = SyntaxName(uid);
-        return n == "Uncompressed" || n == "Deflated" || n == "RLE" || n == "JPEG" || n == "JPEG lossless" || n == "JPEG-LS";
+        return n == "Uncompressed" || n == "Deflated" || n == "RLE" || n == "JPEG" || n == "JPEG lossless" || n == "JPEG-LS" || n == "JPEG 2000";
     }
 
     public static List<Frame> Read(DicomFile file, Item source)
@@ -216,11 +216,11 @@ static class FrameReader
         }
         else
         {
-            // No table: each JPEG frame begins with its own start marker
+            // No table: each frame begins with its own start marker
             var part = new List<byte[]>();
             foreach (var p in pieces)
             {
-                if (p.Length > 2 && p[0] == 0xFF && p[1] == 0xD8 && part.Count > 0) { result.Add(Join(part)); part.Clear(); }
+                if (p.Length > 2 && p[0] == 0xFF && (p[1] == 0xD8 || p[1] == 0x4F && p[2] == 0xFF) && part.Count > 0) { result.Add(Join(part)); part.Clear(); }
                 part.Add(p);
             }
             result.Add(Join(part));
@@ -245,13 +245,14 @@ static class FrameReader
         string kind = SyntaxName(file.Syntax);
         bool ybr = photo.StartsWith("YBR_FULL");
 
-        if (kind == "JPEG" || kind == "JPEG lossless" || kind == "JPEG-LS")
+        if (kind == "JPEG" || kind == "JPEG lossless" || kind == "JPEG-LS" || kind == "JPEG 2000")
         {
-            var image = kind == "JPEG-LS" ? JpegLs.Decode(packed, f.W, f.H) : Jpeg.Decode(packed, f.W, f.H);
+            var image = kind == "JPEG 2000" ? Jpeg2000.Decode(packed, f.W, f.H) : kind == "JPEG-LS" ? JpegLs.Decode(packed, f.W, f.H) : Jpeg.Decode(packed, f.W, f.H);
             planes = image.Data;
             if (planes.Length != samples) throw new DicomException("The image data does not match its description.");
             if (samples == 3 && image.Precision != 8) throw new DicomException("This color format is not supported.");
             if (kind == "JPEG") { if (image.ColorIsRgb) ybr = false; else if (image.ColorIsYbr) ybr = true; }
+            if (kind == "JPEG 2000") { if (image.ColorIsRgb) ybr = false; signed |= image.Signed; }   // the image itself knows whether it holds negative values
             shift = 0;
         }
         else

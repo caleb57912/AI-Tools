@@ -28,6 +28,7 @@ Scans arrive on a CD or as a folder of files that Windows can't show. Drop them 
 | | |
 |---|---|
 | 📂 **Easy opening** | Files, whole folders, CDs, USB drives and zip files. Drag them in, or use **Open** |
+| 🗜️ **Compressed scans** | Opens JPEG, lossless JPEG, JPEG-LS, JPEG 2000 and RLE images |
 | 🩻 **A full viewer** | Scroll, window, zoom, pan, magnify, CT presets, up to nine views, cine, rotate and flip |
 | 📏 **Measurements** | Length, angle, Cobb angle, areas with average and spread, single points, arrows and text |
 | 🧭 **Three planes** | Rebuilds axial, coronal and sagittal views, with MIP, MinIP and average slabs. Click a spot to find it in every view |
@@ -46,7 +47,7 @@ Scans arrive on a CD or as a folder of files that Windows can't show. Drop them 
 
 ## 🚧 What it can't do
 
-- Show JPEG 2000 images or video. It tells you when a series uses them.
+- Show video, or images in the new high-throughput JPEG 2000 format. It tells you when a series uses them.
 - Keep measurements after you close it. Save or print the view first.
 - Make 3D models, tilted planes or PET-CT overlays.
 - Receive scans over a network from a scanner or PACS.

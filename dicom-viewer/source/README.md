@@ -16,7 +16,7 @@ The app is C# with Windows Forms. It uses only what comes with Windows, with no 
 |---|---|
 | [`Studies.cs`](Studies.cs) | Finds and reads DICOM files in folders, discs and zip files |
 | [`Dicom.cs`](Dicom.cs), [`DicomNames.cs`](DicomNames.cs) | Reads the DICOM format |
-| [`Codecs.cs`](Codecs.cs) | RLE, JPEG, lossless JPEG and JPEG-LS |
+| [`Codecs.cs`](Codecs.cs), [`Jpeg2000.cs`](Jpeg2000.cs) | RLE, JPEG, lossless JPEG, JPEG-LS and JPEG 2000 |
 | [`Imaging.cs`](Imaging.cs), [`Measure.cs`](Measure.cs) | Pixels, SUV, series order, three-plane rebuilds and measurements |
 | [`Viewport.cs`](Viewport.cs), [`Viewer.cs`](Viewer.cs) | The viewer |
 | [`StudyList.cs`](StudyList.cs), [`Documents.cs`](Documents.cs) | The list of open studies, reports and PDFs |
@@ -42,7 +42,7 @@ The app and tests are saved in `dicom-viewer\bin`. Give the tests a new folder t
 
 To run one part, add its name: `opening`, `images`, `damaged` or `windows`.
 
-The tests make their own scans, and the window tests run on a hidden desktop.
+The tests make their own scans, and the window tests run on a hidden desktop. The JPEG 2000 test images in `tests/jpeg2000.zip` are computer-made pictures compressed with [OpenJPEG](https://github.com/uclouvain/openjpeg), to check that this app reads the same pixels.
 
 ---
 

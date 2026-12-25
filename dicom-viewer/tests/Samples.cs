@@ -94,11 +94,11 @@ static class Samples
     }
 
     // Simple grayscale or color image with chosen extras
-    public static byte[] Simple(string sop, string modality, int w, int h, int samples, string photo, int alloc, int stored, byte[] pixels, Action<Writer> extra, string syntax = Explicit, bool packed = false, int frames = 1)
+    public static byte[] Simple(string sop, string modality, int w, int h, int samples, string photo, int alloc, int stored, byte[] pixels, Action<Writer> extra, string syntax = Explicit, bool packed = false, int frames = 1, byte[][] pieces = null)
     {
         var f = new Writer { Explicit = syntax != Implicit }; string series = sop + ".9"; Head(f, sop, series, 5, modality + " test", modality, 1); Ids(f, series, 5, 1);
         f.US(0x00280002, samples).T(0x00280004, "CS", photo); if (samples == 3) f.US(0x00280006, 0); if (frames > 1) f.T(0x00280008, "IS", frames.ToString()); f.US(0x00280010, h).US(0x00280011, w).US(0x00280100, alloc).US(0x00280101, stored).US(0x00280102, stored - 1).US(0x00280103, 0);
-        if (extra != null) extra(f); if (packed) f.Pieces(pixels); else f.Raw(0x7FE00010, "OW", pixels); return f.File(syntax);
+        if (extra != null) extra(f); if (packed) f.Pieces(pieces ?? new[] { pixels }); else f.Raw(0x7FE00010, "OW", pixels); return f.File(syntax);
     }
 
     public static byte[] Report()
