@@ -22,6 +22,13 @@ static class CheckSettings
         new[] { "yahoo.com", "aol.com", "yahoodns.net" }
     };
 
+    // Free mail services, where every person shares the same domain, so the part before the @ matters too
+    public static readonly string[] SharedDomains =
+    {
+        "gmail.com", "googlemail.com", "outlook.com", "hotmail.com", "live.com", "msn.com", "yahoo.com", "ymail.com", "aol.com",
+        "icloud.com", "me.com", "mac.com", "proton.me", "protonmail.com", "gmx.com", "mail.com", "zoho.com"
+    };
+
     // Mail providers that put their results just below their own Received header. The standard, RFC 8601, says above it,
     // so anywhere else a result down there could have been added by the sender.
     public static readonly string[] ResultsBelow = { "google.com" };
@@ -90,7 +97,7 @@ class SenderCheck
     public Level Verdict;
     public string Headline, NextStep, Why = "", FromText = "", Subject = "";
 
-    string fromDomain = "", checkedBy = "", filter = "";
+    string fromDomain = "", fromAddress = "", checkedBy = "", filter = "";
     bool trusted, misplaced;
 
     // The headers the final results were read from
@@ -139,6 +146,7 @@ class SenderCheck
         }
         var from = senders[0];
         fromDomain = from.Domain;
+        fromAddress = from.Address;
         if (fromDomain == "") Add(Level.Warn, "From address", "Not readable", "The From line is broken, so this app can't tell which address was checked. Your mail app may show a different one.");
         FromText = (from.Name == "" ? "" : from.Name + " ") + "<" + from.Address + ">";
 
@@ -151,9 +159,24 @@ class SenderCheck
         var shown = Regex.Match(name, @"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+");
         if (shown.Success && !DomainList.SameOwner(HeaderText.GetDomain(shown.Value), fromDomain))
             Add(Level.Fail, "Sender name", "Shows a different address", "The name says " + shown.Value + ", but the real address is " + from.Address + ". This is a common trick.");
+        else if (shown.Success && IsOtherPerson(shown.Value, from.Address))
+            Add(Level.Warn, "Sender name", "Shows a different address", "The name says " + shown.Value + ", but the real address is " + from.Address + ". Anyone can get an address at " + fromDomain + ", so these may be two different people.");
         if (headers.Any(h => HeaderText.HasDirectionTricks(h.Start) || HeaderText.HasDirectionTricks(RawDecoded(h.Start))))
             Add(Level.Warn, "Sender name", "Has hidden characters", "The sender's name has invisible characters that change the direction of text. They can disguise a name.");
         CheckLookalike("From address", fromDomain);
+    }
+
+    // True for two addresses at the same free mail service that don't belong to the same person
+    static bool IsOtherPerson(string first, string second)
+    {
+        return CheckSettings.SharedDomains.Contains(HeaderText.GetDomain(first).ToLowerInvariant()) && Mailbox(first) != Mailbox(second);
+    }
+
+    // Gmail ignores dots, and text after a plus sign doesn't change who gets the email
+    static string Mailbox(string address)
+    {
+        var name = address.Substring(0, Math.Max(0, address.LastIndexOf('@'))).Trim(' ', '<', '"').ToLowerInvariant().Split('+')[0];
+        return HeaderText.GetDomain(address).Equals("gmail.com", StringComparison.OrdinalIgnoreCase) ? name.Replace(".", "") : name;
     }
 
     // Decode without cleaning, so hidden characters can still be seen
@@ -524,6 +547,8 @@ class SenderCheck
             Add(Level.Warn, "Reply-To", other.Address, "Replies go to a different domain than the From address. Newsletters and help desks do this, and so do scammers.");
             CheckLookalike("Reply-To", other.Domain);
         }
+        else if (fromDomain != "" && replies.FirstOrDefault(r => IsOtherPerson(r.Address, fromAddress)) is MailAddress person)
+            Add(Level.Warn, "Reply-To", person.Address, "Replies go to a different " + fromDomain + " address. Anyone can get one, so it may belong to someone else.");
         else if (replies.Count > 0 && replies[0].Domain != "" && fromDomain != "") Add(Level.Info, "Reply-To", replies[0].Address, "Replies go to the same domain as the From address.");
 
         var bounce = HeaderText.ReadAddresses(Headers.First("Return-Path")?.Start).FirstOrDefault();

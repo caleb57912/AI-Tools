@@ -65,7 +65,10 @@ class EmailHeaders
         {
             // Headers end at the first empty line. Text below it is written by the sender, so it must not count as headers.
             // The exception is a paste with an empty line after every header.
-            bool doubleSpaced = lines.Take(end).Count(IsHeaderStart) < 3 && IsHeaderStart(lines.Skip(end).FirstOrDefault(l => l.Length > 0) ?? "");
+            // There the next text is a new header, or more of a long first one, which copying can also strip of its leading space.
+            var next = lines.Skip(end).FirstOrDefault(l => l.Length > 0) ?? "";
+            bool wrapped = end == 1 && next != "" && (char.IsWhiteSpace(next[0]) || (lines.Length > 5 && lines[3] == "" && lines[5] == ""));
+            bool doubleSpaced = lines.Take(end).Count(IsHeaderStart) < 3 && (IsHeaderStart(next) || wrapped);
             lines = doubleSpaced ? lines.Where(l => l.Length > 0).ToArray() : lines.Take(end).ToArray();
         }
 

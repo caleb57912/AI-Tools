@@ -230,6 +230,14 @@ X-Forefront-Antispam-Report: CIP:100.24.129.5;CTRY:US;SCL:-1;SFV:SKN;H:ipw.inkyp
         Is("Ordinary writing gives no result", SenderCheck.Run("Hi Sam, see you at lunch.\nThanks") == null);
         Is("Lost line indents still work", SenderCheck.Run(string.Join("\n", Gmail.Split('\n').Select(l => l.Trim()))).Verdict == Level.Pass);
         Is("An empty line after every line still works", SenderCheck.Run(Gmail.Replace("\r", "").Replace("\n", "\n\n")).Verdict == Level.Pass);
+        foreach (var sample in new[] { Microsoft365, Relayed })
+        {
+            var spaced = SenderCheck.Run(sample.Replace("\r", "").Replace("\n", "\n\n"));
+            var bare = SenderCheck.Run(string.Join("\n\n", sample.Replace("\r", "").Split('\n').Select(l => l.Trim())));
+            var plain = SenderCheck.Run(sample);
+            Is("It works when the first header is a long one too", spaced.Verdict == plain.Verdict && spaced.FromText == plain.FromText && spaced.Hops.Count == plain.Hops.Count);
+            Is("And when copying lost the spaces as well", bare.FromText == plain.FromText && bare.Hops.Count == plain.Hops.Count);
+        }
         Is("Only a From line is a warning", SenderCheck.Run("From: sam@example.com").Verdict == Level.Warn);
         Is("Broken values don't crash", SenderCheck.Run("From: <<\"((\nDate: 99 Dec 2026 99:99 +9999\nReceived: ;;;\nReceived: from\nAuthentication-Results: ;=;dmarc=\nSubject: =?bad?B?!!?=\nReply-To: @") != null);
         var timer = Stopwatch.StartNew();
@@ -380,6 +388,14 @@ X-Forefront-Antispam-Report: CIP:100.24.129.5;CTRY:US;SCL:-1;SFV:SKN;H:ipw.inkyp
         }
         check = SenderCheck.Run("Authentication-Results: mx.corp.example; dmarc=pass header.from=example.com\n" + stranger + System.Text.RegularExpressions.Regex.Replace(body, "(?m)^Date: .*$", "Date: 2026-12-01T14:15:05Z"));
         Is("Why explains a date that can't be read", check.Why == "Date: The date is not written in the standard way.");
+        System.Func<string, SenderCheck> free = from => SenderCheck.Run("Authentication-Results: mx.corp.example; dmarc=pass header.from=gmail.com\n" + stranger + System.Text.RegularExpressions.Regex.Replace(body, "(?m)^From: .*$", "From: " + from));
+        check = free("\"alex.boss@gmail.com\" <someone123@gmail.com>");
+        Is("A name showing another Gmail address is a warning", check.Verdict == Level.Warn && Find(check, "Sender name").Level == Level.Warn);
+        Is("A name showing the same Gmail address is fine", free("\"Alex.Boss@gmail.com\" <alexboss+news@gmail.com>").Verdict == Level.Pass);
+        check = free("Alex <alex.boss@gmail.com>\nReply-To: someone123@gmail.com");
+        Is("Replies to another Gmail address are a warning", check.Verdict == Level.Warn && Find(check, "Reply-To").Level == Level.Warn);
+        Is("Replies to the same Gmail address are fine", free("Alex <alex.boss@gmail.com>\nReply-To: AlexBoss@gmail.com").Verdict == Level.Pass);
+        Is("One company's own addresses can differ", SenderCheck.Run("Authentication-Results: mx.corp.example; dmarc=pass header.from=example.com\n" + stranger + System.Text.RegularExpressions.Regex.Replace(body, "(?m)^From: .*$", "From: \"sales@example.com\" <billing@example.com>\nReply-To: help@example.com")).Verdict == Level.Pass);
         Is("The same results without tricks still pass", at("spf=pass (ok) smtp.mailfrom=\"a b\"@example.com") == Level.Pass);
 
         // Yahoo's and iCloud's layouts, rebuilt with made-up names
