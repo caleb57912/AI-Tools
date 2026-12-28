@@ -313,6 +313,13 @@ static class Tests
         result = Clean(".xlsx", EditZip(excel, new Dictionary<string, Func<string, string>> { { "xl/styles.xml", text => System.Text.RegularExpressions.Regex.Replace(text, "<color [^>]*/>", "<color rgb=\"FF99CCFF\"/>") } }));
         Check("Excel: a black cell with light text is kept and pointed out", result.Text.Contains("SECRET covered") && result.Warnings.Contains("black background and text"));
 
+        // Excel: shades right next to black, and a saved scenario
+        Func<string, string, string> tinted = (text, tint) => System.Text.RegularExpressions.Regex.Replace(text, "<(fgColor|color) [^>]*/>", "<$1 theme=\"1\" tint=\"" + tint + "\"/>");
+        result = Clean(".xlsx", EditZip(excel, new Dictionary<string, Func<string, string>> { { "xl/styles.xml", text => tinted(text, "0.14999847407452621") }, { sheet, text => text.Replace("</sheetData>", "</sheetData><scenarios><scenario name=\"SECRET plan\" user=\"SECRET Person\"><inputCells r=\"A1\" val=\"5\"/></scenario></scenarios>") } }));
+        Check("Excel: a cell in a shade next to black is emptied, and a scenario is gone " + result.Problem, result.Problem == "" && !result.Text.Contains(Secret) && result.Found.Contains("Saved scenarios"));
+        result = Clean(".xlsx", EditZip(excel, new Dictionary<string, Func<string, string>> { { "xl/styles.xml", text => tinted(text, "0.5") } }));
+        Check("Excel: a grey cell is kept", result.Text.Contains("SECRET covered"));
+
         // Excel: headings of a table, checkboxes next to a comment, a filtered chart line and the names of people who shared the file
         result = Clean(".xlsx", EditZip(excel, new Dictionary<string, Func<string, string>>
         {
@@ -330,11 +337,11 @@ static class Tests
         Func<string, string, string> run = (ink, words) => "<a:r><a:rPr>" + ink + "<a:highlight><a:srgbClr val=\"000000\"/></a:highlight><a:hlinkClick xmlns:r=\"" + Links + "\" r:id=\"rId98\" tooltip=\"" + words + "\"/></a:rPr><a:t>" + words + "</a:t></a:r>";
         result = Clean(".pptx", EditZip(slides, new Dictionary<string, Func<string, string>>
         {
-            { "ppt/slides/slide1.xml", text => Before(Before(text, "</p:sld>", "<p:extLst><p:ext uri=\"x\"><c:commentRel xmlns:c=\"http://schemas.microsoft.com/office/powerpoint/2018/8/main\" xmlns:r=\"" + Links + "\" r:id=\"rId97\"/></p:ext></p:extLst>"), "</p:spTree>", "<p:sp><p:nvSpPr><p:cNvPr id=\"90\" name=\"x\"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x=\"-5000000\" y=\"0\"/><a:ext cx=\"1000\" cy=\"1000\"/></a:xfrm></p:spPr><p:txBody><a:bodyPr/><a:p>" + run("", "SECRET words") + run("<a:solidFill><a:srgbClr val=\"FFFFFF\"/></a:solidFill>", "KEEP white") + "<m:r xmlns:m=\"http://schemas.openxmlformats.org/officeDocument/2006/math\"><a:rPr><a:highlight><a:srgbClr val=\"000000\"/></a:highlight></a:rPr><m:t>SECRET sum</m:t></m:r>" + "</a:p></p:txBody></p:sp>" +
+            { "ppt/slides/slide1.xml", text => Before(Before(text, "</p:sld>", "<p:extLst><p:ext uri=\"x\"><c:commentRel xmlns:c=\"http://schemas.microsoft.com/office/powerpoint/2018/8/main\" xmlns:r=\"" + Links + "\" r:id=\"rId97\"/></p:ext></p:extLst>"), "</p:spTree>", "<p:sp><p:nvSpPr><p:cNvPr id=\"90\" name=\"x\"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x=\"-5000000\" y=\"0\"/><a:ext cx=\"1000\" cy=\"1000\"/></a:xfrm></p:spPr><p:txBody><a:bodyPr/><a:p>" + run("", "SECRET words") + run("", "SECRET shade").Replace("<a:srgbClr val=\"000000\"/>", "<a:schemeClr val=\"tx1\"><a:lumMod val=\"85000\"/><a:lumOff val=\"15000\"/></a:schemeClr>") + run("", "KEEP grey").Replace("<a:srgbClr val=\"000000\"/>", "<a:schemeClr val=\"tx1\"><a:lumMod val=\"50000\"/><a:lumOff val=\"50000\"/></a:schemeClr>") + run("<a:solidFill><a:srgbClr val=\"FFFFFF\"/></a:solidFill>", "KEEP white") + "<m:r xmlns:m=\"http://schemas.openxmlformats.org/officeDocument/2006/math\"><a:rPr><a:highlight><a:srgbClr val=\"000000\"/></a:highlight></a:rPr><m:t>SECRET sum</m:t></m:r>" + "</a:p></p:txBody></p:sp>" +
                 "<p:graphicFrame><a:tbl><a:tblPr firstRow=\"1\"><a:tableStyleId>x</a:tableStyleId></a:tblPr><a:tr><a:tc><a:txBody><a:p><a:r><a:t>KEEP heading</a:t></a:r></a:p></a:txBody><a:tcPr><a:solidFill><a:srgbClr val=\"000000\"/></a:solidFill></a:tcPr></a:tc></a:tr><a:tr><a:tc><a:txBody><a:p><a:r><a:t>SECRET cell</a:t></a:r></a:p></a:txBody><a:tcPr><a:solidFill><a:srgbClr val=\"000000\"/></a:solidFill></a:tcPr></a:tc><a:tc><a:txBody><a:p><a:r><a:t>KEEP cell</a:t></a:r></a:p></a:txBody><a:tcPr/></a:tc></a:tr></a:tbl></p:graphicFrame>") },
             { "ppt/slides/_rels/slide1.xml.rels", relations(relation("rId98", "hyperlink", "https://keep.example/")) }
         }));
-        Check("PowerPoint: text under black is gone, light text on black is kept " + result.Problem, result.Problem == "" && !result.Text.Contains(Secret) && result.Text.Contains("KEEP white") && result.Text.Contains("KEEP cell") && result.Text.Contains("KEEP heading"));
+        Check("PowerPoint: text under black is gone, light text on black is kept " + result.Problem, result.Problem == "" && !result.Text.Contains(Secret) && result.Text.Contains("KEEP white") && result.Text.Contains("KEEP grey") && result.Text.Contains("KEEP cell") && result.Text.Contains("KEEP heading"));
         Check("PowerPoint: the pointer to a removed comment is gone", result.Problem == "" && !PartText(result.Data, "ppt/slides/slide1.xml").Contains("commentRel"));
         Check("PowerPoint: something outside the slide is pointed out", result.Warnings.Contains("outside the slide"));
         // PowerPoint: add-ins on the slide, a picture moved sideways inside its crop, and an equation in the speaker notes
@@ -422,6 +429,13 @@ static class Tests
         place.CopyTo(titles, Encoding.GetEncoding(28591).GetString(titles).IndexOf("SECRET location track", StringComparison.Ordinal));
         result = Clean(".mov", titles);
         Check("Video: subtitles that hold a location are gone " + result.Problem, place.Length == sample.Length && result.Problem == "" && !result.Text.Contains(Secret) && !result.Text.Contains("12.34567"));
+
+        // Songs from the iTunes Store keep the buyer's name inside the description of the sound
+        byte[] bought = (byte[])video.Clone();
+        int part = IndexOf(bought, "chan");
+        Encoding.ASCII.GetBytes("pinfSECRET").CopyTo(bought, part);
+        result = Clean(".mov", bought);
+        Check("Video: a name inside the sound format is gone " + result.Problem, result.Problem == "" && !result.Text.Contains("pinf") && result.Found.Contains("pinf") && result.Text.Contains("esds"));
 
         // timecode.mov has a track with the name of the clip and the time of day
         result = Clean(".mov", File.ReadAllBytes(Path.Combine(folder, "timecode.mov")));

@@ -380,6 +380,7 @@ class OfficeFile : ScrubFile
         foreach (var part in documents.Where(part => part.Key.StartsWith("xl/", StringComparison.OrdinalIgnoreCase)))
         {
             names += RemoveAll(part.Value.Root, e => e.Name == X + "customSheetViews");
+            if (RemoveAll(part.Value.Root, e => e.Name == X + "scenarios") > 0) AddFound("Saved scenarios, with names and numbers that don't show on the sheet");
             if (part.Key.StartsWith("xl/pivotCache/", StringComparison.OrdinalIgnoreCase)) names += RemoveAttributes(part.Value.Root, a => a.Name.LocalName == "refreshedBy" || a.Name.LocalName == "refreshedDate");
         }
         if (names > 0) AddFound("User names");
@@ -510,12 +511,21 @@ class OfficeFile : ScrubFile
 
     static int Column(string letters) => letters.Aggregate(0, (value, letter) => value * 26 + letter - 'A' + 1);
 
-    // Only plain black counts. Theme color 1 is the normal black text color, and 8 and 64 are black in the old color list.
+    // Black and the near-black shades next to it count. Theme color 1 is the normal black text color, and 8 and 64 are black in the old color list.
     static bool IsBlack(XElement color, string blackTheme)
     {
         if (color == null) return false;
         string rgb = (string)color.Attribute("rgb"), theme = (string)color.Attribute("theme"), indexed = (string)color.Attribute("indexed");
-        return color.Attribute("tint") == null && (rgb != null && rgb.Length == 8 && IsDark(rgb.Substring(2)) || theme == blackTheme || IsYes(color.Attribute("auto")) || indexed == "8" || indexed == "0" || indexed == "64");
+        bool black = theme == blackTheme || IsYes(color.Attribute("auto")) || indexed == "8" || indexed == "0" || indexed == "64";
+        double tint = Measure(color, "tint");
+        return IsDark(Shift(black ? "000000" : rgb != null && rgb.Length == 8 ? rgb.Substring(2) : null, tint > 0 ? 1 - tint : 1 + tint, Math.Max(tint, 0)));
+    }
+
+    // "Black, Lighter 5%" is stored as black plus a change in brightness. This works out the color it ends up as.
+    static string Shift(string color, double keep, double add)
+    {
+        if (color == null || !Regex.IsMatch(color, "^[0-9A-F]{6}$", RegexOptions.IgnoreCase)) return null;
+        return string.Concat(new[] { 0, 2, 4 }.Select(i => ((int)Math.Max(0, Math.Min(255, Convert.ToInt32(color.Substring(i, 2), 16) * keep + 255 * add))).ToString("X2")));
     }
 
     // ---------- PowerPoint ----------
@@ -718,9 +728,12 @@ class OfficeFile : ScrubFile
     // Black in shapes and slide text: a color number, the theme's text color, or Windows' own black
     bool IsBlackColor(XElement color)
     {
-        if (color.Elements().Any(e => e.Name.LocalName.StartsWith("lum") || e.Name.LocalName == "tint" || e.Name.LocalName == "alpha")) return false;
+        if (color.Elements().Any(e => e.Name.LocalName == "tint" || e.Name.LocalName == "alpha")) return false;
         string value = (string)color.Attribute("val");
-        return color.Name == A + "schemeClr" ? value == "dk1" || value == (swapped ? "bg1" : "tx1") : color.Name == A + "sysClr" ? IsDark((string)color.Attribute("lastClr")) : IsDark(value) || value == "black";
+        if (color.Name == A + "schemeClr") value = value == "dk1" || value == (swapped ? "bg1" : "tx1") ? "000000" : null;
+        else if (color.Name == A + "sysClr") value = (string)color.Attribute("lastClr");
+        else if (value == "black") value = "000000";
+        return IsDark(Shift(value, color.Element(A + "lumMod") == null ? 1 : Measure(color.Element(A + "lumMod"), "val") / 100000, Measure(color.Element(A + "lumOff"), "val") / 100000));
     }
 
     void Redact(IEnumerable<XElement> texts)

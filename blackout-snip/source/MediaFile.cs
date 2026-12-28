@@ -268,6 +268,7 @@ class MediaFile : ScrubFile
             {
                 FindTrims(file, box);
                 FindExtraTracks(file, box);
+                foreach (var track in ReadBoxes(file, box.Body, box.End).Where(part => part.Name == "trak")) CleanFormatParts(file, track);
                 CleanFolder(file, box, 0);
             }
         SortPatches();
@@ -318,6 +319,29 @@ class MediaFile : ScrubFile
             if (ReadBytes(file, entry.Start + 50, 32).All(value => value == 0)) continue;
             AddFound("Name of the recording software");
             Zero(file, entry.Start + 50, 32);
+        }
+    }
+
+    // A sound or video format can hold smaller parts. Songs from the iTunes Store keep the buyer's name in one called "pinf".
+    void CleanFormatParts(Stream file, Box track)
+    {
+        string kindOfTrack = TrackKind(file, track);
+        var formats = Find(file, track, "mdia", "minf", "stbl", "stsd");
+        if (formats.Name == null || kindOfTrack != "soun" && kindOfTrack != "vide") return;
+        foreach (var entry in ReadBoxes(file, formats.Body + 8, formats.End))
+        {
+            // Older QuickTime sound formats have a longer description before the parts start
+            long start = entry.Start + 86;
+            if (kindOfTrack == "soun")
+            {
+                long version = entry.End - entry.Start < 36 || Number(file, formats.Body, 1) != 0 ? 0 : Number(file, entry.Start + 16, 2);
+                start = entry.Start + (version == 1 ? 52 : version == 2 ? 72 : 36);
+            }
+            if (start >= entry.End) continue;
+            List<Box> inside;
+            try { inside = ReadBoxes(file, start, entry.End); }
+            catch (InvalidDataException) { AddWarning("The description of the " + (kindOfTrack == "soun" ? "sound" : "video") + " format could not be read, so it was kept as it is. It can hold a name."); continue; }
+            foreach (var part in inside.Where(part => VideoTags.Contains(part.Name) || part.Name == "pinf")) Blank(file, part);
         }
     }
 
