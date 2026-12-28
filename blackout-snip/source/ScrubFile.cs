@@ -21,6 +21,9 @@ abstract class ScrubFile : IDisposable
     Picture page;
     int pageNumber = -1;
 
+    // Noted when the file is opened, because the original can be gone by the time the copy is saved
+    bool fromInternet;
+
     public string SourcePath { get; private set; }
     public string Name { get; protected set; }
     public string State = "";
@@ -57,6 +60,7 @@ abstract class ScrubFile : IDisposable
         else throw new InvalidDataException("This file type isn't supported. " + Supported);
         file.SourcePath = Path.GetFullPath(path);
         file.Name = Path.GetFileName(path);
+        file.fromInternet = InternetMark.IsOn(path);
         file.Release();
         return file;
     }
@@ -112,7 +116,7 @@ abstract class ScrubFile : IDisposable
             progress("Checking " + Name);
             string problem = FindProblem(unfinished);
             if (problem != null) throw new InvalidDataException("The clean copy did not pass its check, so it was not kept. " + problem);
-            if (SourcePath != null && InternetMark.IsOn(SourcePath)) InternetMark.Add(unfinished);
+            if (fromInternet) InternetMark.Add(unfinished);
             if (File.Exists(path)) File.Delete(path);
             File.Move(unfinished, path);
         }

@@ -503,8 +503,14 @@ static class Tests
         if (!InternetMark.IsOn(marked)) { skipped++; Console.WriteLine("SKIP  Internet mark: this drive or system doesn't have it"); }
         else
         {
-            using (var file = ScrubFile.Open(marked)) file.Save(copy, text => { }, CancellationToken.None);
-            Check("Internet mark: the clean copy keeps it", InternetMark.IsOn(copy));
+            using (var file = ScrubFile.Open(marked))
+            {
+                file.Save(copy, text => { }, CancellationToken.None);
+                Check("Internet mark: the clean copy keeps it", InternetMark.IsOn(copy));
+                File.Delete(marked);
+                file.Save(copy, text => { }, CancellationToken.None);
+                Check("Internet mark: the clean copy keeps it after the original is deleted", InternetMark.IsOn(copy));
+            }
             using (var file = ScrubFile.Open(Path.Combine(folder, "cropped.png"))) file.Save(copy, text => { }, CancellationToken.None);
             Check("Internet mark: other files don't get one", !InternetMark.IsOn(copy));
         }
