@@ -204,6 +204,25 @@ static class Tests
         Check("Word: black from a named style, and a path in a hidden field, are pointed out", result.Warnings.Contains("named style") && result.Warnings.Contains("hidden field"));
         Check("Word: ordinary files don't get those warnings", !Clean(".docx", word).Warnings.Contains("named style"));
 
+        // Word: a sideways photo with its right half cropped off, a cropped drawing, and a footnote of hidden text
+        string crop = "<pic:blipFill xmlns:pic=\"http://schemas.openxmlformats.org/drawingml/2006/picture\">{0}<a:srcRect xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\" r=\"50000\"/></pic:blipFill>";
+        string drawing = string.Format(Blip, "rId98").Replace("/>", "><a:extLst><a:ext uri=\"x\"><v:svgBlip xmlns:v=\"http://schemas.microsoft.com/office/drawing/2016/SVG/main\" r:embed=\"rId97\"/></a:ext></a:extLst></a:blip>");
+        result = Clean(".docx", EditZip(word, new Dictionary<string, Func<string, string>>
+        {
+            { "word/document.xml", body("<w:p><w:r><w:drawing>" + string.Format(crop, string.Format(Blip, "rId99")) + "</w:drawing></w:r><w:r><w:drawing>" + string.Format(crop, drawing) + "</w:drawing></w:r><w:r><w:rPr><w:vanish/></w:rPr><w:footnoteReference w:id=\"5\"/></w:r><w:r><w:footnoteReference w:id=\"6\"/></w:r></w:p>") },
+            { "word/_rels/document.xml.rels", relations(relation("rId99", "image", "media/sideways.jpg") + relation("rId98", "image", "media/drawing.png") + relation("rId97", "image", "media/drawing.svg") + relation("rId95", "footnotes", "footnotes.xml")) },
+            { "[Content_Types].xml", text => Before(text, "</Types>", "<Default Extension=\"svg\" ContentType=\"image/svg+xml\"/>") }
+        }, new Dictionary<string, byte[]> { { "word/media/sideways.jpg", File.ReadAllBytes(Path.Combine(folder, "photo.jpg")) }, { "word/media/drawing.png", picture }, { "word/media/drawing.svg", Encoding.ASCII.GetBytes("<svg>SECRET</svg>") },
+            { "word/footnotes.xml", Encoding.ASCII.GetBytes("<w:footnotes xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><w:footnote w:type=\"separator\" w:id=\"-1\"/><w:footnote w:id=\"5\"><w:p><w:r><w:t>SECRET note</w:t></w:r></w:p></w:footnote><w:footnote w:id=\"6\"><w:p><w:r><w:t>KEEP note</w:t></w:r></w:p></w:footnote></w:footnotes>") } }));
+        Check("Word: the footnote of hidden text is gone, and others stay " + result.Problem, result.Problem == "" && !result.Text.Contains("SECRET note") && result.Text.Contains("KEEP note") && result.Text.Contains("separator"));
+        Check("Word: the full version of a cropped drawing is gone", result.Problem == "" && !result.Text.Contains("drawing.svg") && !result.Text.Contains("svgBlip"));
+        if (result.Problem == "") using (var sideways = new Bitmap(new MemoryStream(Part(result.Data, "word/media/sideways.jpg")))) Check("Word: a sideways photo isn't turned, and the right half is cut off", sideways.Width == 100 && sideways.Height == 100 && sideways.GetPixel(50, 50).R > 200);
+
+        // Excel: hidden the way LibreOffice writes it, and an old-style button with a line break
+        result = Clean(".xlsx", EditZip(excel, new Dictionary<string, Func<string, string>> { { "xl/worksheets/sheet1.xml", text => System.Text.RegularExpressions.Regex.Replace(text, "hidden=\"1\"", "hidden=\"true\"") } },
+            new Dictionary<string, byte[]> { { "xl/drawings/old.vml", Encoding.ASCII.GetBytes("<xml><div>one<br>two</div></xml>") } }));
+        Check("Excel: rows hidden by LibreOffice are pointed out, and old-style buttons open " + result.Problem, result.Problem == "" && result.Warnings.Contains("rows or columns are hidden"));
+
         // Excel: a covered cell with a link and a shared formula
         string sheet = "xl/worksheets/sheet1.xml";
         result = Clean(".xlsx", EditZip(excel, new Dictionary<string, Func<string, string>>
@@ -266,6 +285,22 @@ static class Tests
         BigEndian(trimmed, length + 16, 30 * (int)Big(trimmed, length + 12));
         result = Clean(".mov", trimmed);
         Check("Video: a part that was only hidden by trimming is pointed out", edits > 4 && result.Warnings.Contains("29 seconds") && !Clean(".mov", video).Warnings.Contains("trimmed"));
+
+        // Location records that dashcams mix into the video data, and that drones write as subtitles
+        byte[] sample = Encoding.ASCII.GetBytes("SECRET location track"), place = Encoding.ASCII.GetBytes("SECRET 12.34567,1.234");
+        int data = IndexOf(video, "mdat") - 4, end = data + (int)Big(video, data);
+        byte[] dashcam = video.Take(end).Concat(Encoding.ASCII.GetBytes("freeGPS SECRET")).Concat(video.Skip(end)).ToArray();
+        BigEndian(dashcam, data, end + 14 - data);
+        result = Clean(".mov", dashcam);
+        Check("Video: dashcam records in the video data are gone " + result.Problem, result.Problem == "" && !result.Text.Contains("freeGPS") && result.Found.Contains("dashcams"));
+        Check("Video: ordinary video has no such records", !Clean(".mov", video).Found.Contains("dashcams"));
+        byte[] titles = (byte[])video.Clone();
+        Encoding.ASCII.GetBytes("sbtl").CopyTo(titles, IndexOf(titles, "mhlrmeta") + 4);
+        result = Clean(".mov", titles);
+        Check("Video: subtitles are kept and pointed out", result.Text.Contains("SECRET location track") && result.Warnings.Contains("text track"));
+        place.CopyTo(titles, Encoding.GetEncoding(28591).GetString(titles).IndexOf("SECRET location track", StringComparison.Ordinal));
+        result = Clean(".mov", titles);
+        Check("Video: subtitles that hold a location are gone " + result.Problem, place.Length == sample.Length && result.Problem == "" && !result.Text.Contains(Secret) && !result.Text.Contains("12.34567"));
         byte[] pieces = video.Concat(Box("moof", new byte[0])).ToArray();
         Check("Video: a data track that can't be blanked safely is refused", Clean(".mov", pieces).Problem.Contains("invisible data track"));
     }
@@ -354,6 +389,14 @@ static class Tests
             {
                 fresh.Edit(0, picture => picture.Crop(new Rectangle(0, 0, 150, 200)));
                 Check("Crop: happens only once", fresh.GetPage(0).Width == 150);
+            }
+
+            // Letting go of the memory must not lose a mark
+            using (var fresh = new PictureFile(Sample("first secret", 1).ToPng(), false))
+            {
+                fresh.Edit(0, picture => picture.EraseBox(new Rectangle(40, 40, 220, 60)));
+                fresh.Release();
+                Check("Marks are still there after the picture is put away", Pixel(fresh.GetPage(0), 100, 70) == 0);
             }
 
             // Odd input must not crash or change anything it shouldn't

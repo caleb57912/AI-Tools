@@ -93,10 +93,12 @@ class OfficeFile : ScrubFile
         foreach (string name in parts.Keys.Where(IsXml).ToList())
             try
             {
-                using (var stream = new MemoryStream(parts[name]))
+                // Excel writes line breaks in old-style buttons as web code, which isn't valid here
+                byte[] data = name.EndsWith(".vml", StringComparison.OrdinalIgnoreCase) ? Encoding.UTF8.GetBytes(Regex.Replace(Encoding.UTF8.GetString(parts[name]), @"<br\s*>", "<br/>", RegexOptions.IgnoreCase)) : parts[name];
+                using (var stream = new MemoryStream(data))
                 using (var reader = XmlReader.Create(stream, new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null })) documents[name] = XDocument.Load(reader, LoadOptions.PreserveWhitespace);
             }
-            catch (XmlException) { throw new InvalidDataException("The file is damaged."); }
+            catch (XmlException) { throw new InvalidDataException("A part inside the file could not be read (" + name + "). Open it in Office, save it again, then open that here."); }
         if (!documents.ContainsKey("[Content_Types].xml")) throw new InvalidDataException("The file is damaged.");
 
         // The rare Strict format uses other names for everything, so nothing in it would be recognized
@@ -209,7 +211,7 @@ class OfficeFile : ScrubFile
 
             // Comment markers, hidden text and links to custom data
             RemoveAll(root, e => e.Name.Namespace == W && (e.Name.LocalName == "commentRangeStart" || e.Name.LocalName == "commentRangeEnd" || e.Name.LocalName == "commentReference"));
-            RemoveAll(root, e => e.Name.LocalName == "dataBinding");
+            RemoveAll(root, e => e.Name.LocalName == "dataBinding" || e.Name == W + "printerSettings");
             if (RemoveAll(root, e => e.Name == W + "r" && e.Elements(W + "rPr").Elements(W + "vanish").Any(IsOn)) > 0) AddFound("Hidden text");
             if (name.EndsWith("/styles.xml", StringComparison.OrdinalIgnoreCase) && root.Descendants(W + "vanish").Any(IsOn)) AddWarning("A text style in this document hides its text. Turn on the paragraph mark (\u00B6) in Word to look for hidden text.");
 
@@ -230,6 +232,15 @@ class OfficeFile : ScrubFile
             if (Regex.IsMatch(fields, @"\b[A-Z]:\\|\\\\|file:", RegexOptions.IgnoreCase)) AddWarning("A hidden field holds a folder or file path. In Word press Alt+F9 to see fields, and Ctrl+Shift+F9 to turn a selected field into plain text.");
             foreach (Match address in Regex.Matches(fields, @"https?://[^\s""]+", RegexOptions.IgnoreCase)) AddSite(address.Value);
             if (root.Descendants().Any(e => e.Name.LocalName == "imagedata" && e.Attributes().Any(a => Regex.IsMatch(a.Name.LocalName, "^crop(left|right|top|bottom)$")))) AddWarning("An older-style picture is cropped, and still holds the part that was cropped off. In Word use Picture Format > Compress Pictures > Delete cropped areas.");
+        }
+
+        // Word keeps footnotes in a list of their own. Drop the ones whose number went away with the removed text.
+        foreach (string kind in new[] { "footnote", "endnote" })
+        {
+            string list = "word/" + kind + "s.xml";
+            if (!documents.ContainsKey(list)) continue;
+            var used = new HashSet<string>(documents.Values.SelectMany(document => document.Descendants(W + (kind + "Reference"))).Select(e => (string)e.Attribute(W + "id")));
+            if (RemoveAll(documents[list].Root, e => e.Name == W + kind && e.Attribute(W + "type") == null && !used.Contains((string)e.Attribute(W + "id"))) > 0) AddFound("Footnotes of text that was removed");
         }
 
         // Black set through a named style isn't in the text itself
@@ -272,10 +283,13 @@ class OfficeFile : ScrubFile
         RemoveAttributes(book, a => a.Name.LocalName == "documentId" || a.Name.LocalName == "codeName");
         var hidden = book.Descendants(X + "sheet").Where(e => e.Attribute("state") != null && (string)e.Attribute("state") != "visible").Select(e => (string)e.Attribute("name")).ToList();
         if (hidden.Count > 0) AddWarning("Hidden sheets are still in the file: " + string.Join(", ", hidden) + ". Unhide them in Excel to check or delete them.");
-        if (book.Descendants(X + "definedName").Any(e => (string)e.Attribute("hidden") == "1")) AddWarning("There are hidden named ranges. They were kept.");
+        if (book.Descendants(X + "definedName").Any(e => IsYes(e.Attribute("hidden")))) AddWarning("There are hidden named ranges. They were kept.");
         if (parts.Keys.Any(name => name.StartsWith("xl/externalLinks/", StringComparison.OrdinalIgnoreCase))) AddWarning("It links to other workbooks and keeps a copy of their values. Use Data > Edit Links > Break Link in Excel.");
         if (parts.Keys.Any(name => name.StartsWith("xl/pivotCache/", StringComparison.OrdinalIgnoreCase))) AddWarning("A pivot table keeps a full copy of its source data. Paste it as values in Excel if that data is private.");
         if (parts.ContainsKey("xl/connections.xml")) AddWarning("It has data connections, which can show server names. Remove them in Excel under Data > Queries & Connections.");
+
+        // Every kind of sheet can point at printer settings, which were dropped
+        foreach (var page in documents.Where(part => part.Key.StartsWith("xl/", StringComparison.OrdinalIgnoreCase)).SelectMany(part => part.Value.Descendants(X + "pageSetup"))) RemoveAttributes(page, a => a.Name == R + "id");
 
         // Find cell styles that put dark text on a black background
         var covered = new HashSet<string>();
@@ -332,7 +346,7 @@ class OfficeFile : ScrubFile
                 }
                 if ((string)cell.Attribute("t") == "s") used.Add((string)cell.Element(X + "v"));
             }
-            if (sheet.Descendants(X + "row").Concat(sheet.Descendants(X + "col")).Any(e => (string)e.Attribute("hidden") == "1")) AddWarning("Some rows or columns are hidden. They are still in the file. Unhide them in Excel to check.");
+            if (sheet.Descendants(X + "row").Concat(sheet.Descendants(X + "col")).Any(e => IsYes(e.Attribute("hidden")))) AddWarning("Some rows or columns are hidden. They are still in the file. Unhide them in Excel to check.");
 
             // The link and pop-up text of an emptied cell
             foreach (var link in sheet.Descendants(X + "hyperlink").Where(e => emptied.Contains(((string)e.Attribute("ref") ?? "").Split(':')[0])).ToList())
@@ -342,8 +356,7 @@ class OfficeFile : ScrubFile
                 if (!group.HasElements) group.Remove();
             }
 
-            // Printer settings and the boxes that showed comments
-            foreach (var page in sheet.Descendants(X + "pageSetup")) RemoveAttributes(page, a => a.Name == R + "id");
+            // The boxes that showed comments
             foreach (var old in sheet.Elements(X + "legacyDrawing").ToList())
             {
                 string drawing = Target(name, (string)old.Attribute(R + "id"));
@@ -385,7 +398,7 @@ class OfficeFile : ScrubFile
         {
             var root = documents[name].Root;
             RemoveAll(root, e => e.Name.LocalName == "custDataLst" || e.Name.LocalName == "modifyVerifier");
-            if (Regex.IsMatch(name, "^ppt/slides/", RegexOptions.IgnoreCase) && (string)root.Attribute("show") == "0") AddWarning("Slide file " + Path.GetFileNameWithoutExtension(name) + " is hidden but still in the file. Delete it in PowerPoint if it's private.");
+            if (Regex.IsMatch(name, "^ppt/slides/", RegexOptions.IgnoreCase) && root.Attribute("show") != null && !IsYes(root.Attribute("show"))) AddWarning("Slide file " + Path.GetFileNameWithoutExtension(name) + " is hidden but still in the file. Delete it in PowerPoint if it's private.");
             if (Regex.IsMatch(name, "^ppt/slides/", RegexOptions.IgnoreCase) && slideWidth > 0 && root.Elements(P + "cSld").Elements(P + "spTree").Elements().Any(shape =>
             {
                 var place = shape.Descendants().FirstOrDefault(e => e.Name.LocalName == "xfrm");
@@ -416,7 +429,7 @@ class OfficeFile : ScrubFile
                 if (((string)shape.Attribute("descr") ?? "") != "") { shape.SetAttributeValue("descr", null); AddFound("Picture descriptions (alt text)"); }
                 if (((string)shape.Attribute("title") ?? "") != "") shape.SetAttributeValue("title", null);
                 if (shape.Attribute("name") != null) shape.SetAttributeValue("name", "Item " + (string)shape.Attribute("id"));
-                if ((string)shape.Attribute("hidden") == "1") AddWarning("A picture or shape is hidden but still in the file.");
+                if (IsYes(shape.Attribute("hidden"))) AddWarning("A picture or shape is hidden but still in the file.");
             }
             foreach (var run in root.Descendants(A + "r").Where(run => run.Elements(A + "rPr").Elements(A + "highlight").Elements().Any(IsBlackColor)).ToList())
             {
@@ -456,6 +469,14 @@ class OfficeFile : ScrubFile
                 if (kept.Width < 1 || kept.Height < 1) throw new InvalidDataException("A picture in this file is cropped down to nothing. Delete it in Office, then open the file again.");
                 return kept;
             });
+            // Office shows the SVG version of a picture when there is one, and that one can't be cut. Keep only the version that was.
+            foreach (var version in cuts[0].Parent.Elements(A + "blip").Descendants().Where(e => e.Name.LocalName == "svgBlip").ToList())
+            {
+                var extra = version.Parent;
+                var extras = extra.Parent;
+                extra.Remove();
+                if (!extras.HasElements) extras.Remove();
+            }
             cuts[0].RemoveAttributes();
             AddFound("Cropped-off parts of pictures");
         }
@@ -475,17 +496,18 @@ class OfficeFile : ScrubFile
     {
         byte[] data = parts[name];
         if (!IsPicture(data)) { AddWarning("\"" + Path.GetFileName(name) + "\" inside this file is not a PNG or JPG, so its details were not removed."); return; }
-        using (var check = new PictureFile(data, false)) foreach (string found in check.Found.Where(text => !text.StartsWith("See-through"))) AddFound("In a picture: " + found);
+        using (var check = new PictureFile(data, false, false)) foreach (string found in check.Found.Where(text => !text.StartsWith("See-through"))) AddFound("In a picture: " + found);
         parts[name] = Rebuild(data, size => new Rectangle(Point.Empty, size));
     }
 
-    // Keep the picture's own format, because its name in the file says which one it is
+    // Keep the picture's own format, because its name in the file says which one it is.
+    // Don't turn sideways photos, because Office ignores that tag and the document does the turning.
     static byte[] Rebuild(byte[] data, Func<Size, Rectangle> area)
     {
         // A logo with see-through edges would get a white box around it otherwise
         byte[] seeThrough = data[0] == 0x89 ? Picture.RebuildSeeThrough(data, area) : null;
         if (seeThrough != null) return seeThrough;
-        using (var file = new PictureFile(data, false))
+        using (var file = new PictureFile(data, false, false))
         {
             file.Edit(0, picture => picture.Crop(area(picture.Bounds.Size)));
             return data[0] == 0xFF ? file.GetPage(0).ToJpeg() : file.GetPage(0).ToPng();
@@ -494,6 +516,7 @@ class OfficeFile : ScrubFile
 
     // ---------- Shared helpers ----------
     static bool IsText(XElement e) => e.Name == W + "t" || e.Name == W + "instrText" || e.Name == A + "t";
+    static bool IsYes(XAttribute value) => value != null && (value.Value == "1" || value.Value == "true");
     static bool IsOn(XElement e) => !new[] { "0", "false", "off" }.Contains((string)e.Attribute(W + "val") ?? "1");
     static bool IsDark(string color) => color != null && Regex.IsMatch(color, "^[0-2][0-9A-F][0-2][0-9A-F][0-2][0-9A-F]$", RegexOptions.IgnoreCase);
 

@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading;
 
 // Audio and video. The sound and picture are copied as they are, and the tags around them are dropped or blanked.
@@ -13,6 +14,11 @@ class MediaFile : ScrubFile
     static readonly string[] VideoTags = { "udta", "meta", "uuid", "free", "skip", "XMP_", "ID32" };
     static readonly string[] VideoTopLevel = { "ftyp", "moov", "mdat", "wide", "moof", "mfra", "sidx", "styp", "pnot" };
     static readonly string[] VideoTracks = { "vide", "soun", "tmcd", "text", "sbtl", "subt", "clcp" };
+    static readonly string[] TextTracks = { "text", "sbtl", "subt", "clcp" };
+
+    // Text that looks like a position: the words drones use, or a number with at least four decimals. Read up to this many letters.
+    const string LocationText = @"\bGPS\b|latitude|longitude|\d{1,3}\.\d{4,}";
+    const int MostText = 1 << 20;
 
     // Parts a player needs inside those folders. Anything else is blanked, such as the location some dashcams store.
     static readonly string[] VideoParts = { "mvhd", "iods", "mvex", "tkhd", "tref", "tapt", "load", "clip", "matt", "imap", "mdhd", "hdlr", "elng", "vmhd", "smhd", "nmhd", "sthd", "hmhd", "gmhd", "dref", "stsd", "stts", "ctts", "cslg", "stss", "stps", "stsc", "stsz", "stz2", "stco", "co64", "sdtp", "sbgp", "sgpd", "subs", "saiz", "saio", "stdp", "padb", "stsh", "elst", "mehd", "trex", "leva", "mfhd", "tfhd", "tfdt", "trun", "pssh", "senc", "ctab" };
@@ -218,6 +224,7 @@ class MediaFile : ScrubFile
         var top = ReadBoxes(file, 0, file.Length);
         if (!top.Any(box => box.Name == "moov")) throw new InvalidDataException("The video is incomplete or damaged.");
         inFragments = top.Any(box => box.Name == "moof");
+        CleanGaps(file, top, apply);
         foreach (var box in top)
             if (!VideoTopLevel.Contains(box.Name)) Blank(file, box, apply);
             else if (box.Name == "moov" || box.Name == "moof")
@@ -312,8 +319,8 @@ class MediaFile : ScrubFile
     // Some phones and action cameras record location and motion as an extra invisible track
     bool IsDataTrack(Stream file, Box track)
     {
-        var handler = Find(file, track, "mdia", "hdlr");
-        return handler.Name != null && !VideoTracks.Contains(Latin.GetString(ReadBytes(file, handler.Body + 8, 4)));
+        string kindOfTrack = TrackKind(file, track);
+        return kindOfTrack != "" && (!VideoTracks.Contains(kindOfTrack) || HoldsLocation(file, track));
     }
 
     // Blank what an invisible track recorded, which is stored among the video data
@@ -321,19 +328,88 @@ class MediaFile : ScrubFile
     {
         AddFound("Invisible data track (can hold location and motion)");
         if (inFragments) throw new InvalidDataException("This video has an invisible data track, stored in a way that can't be removed safely. Export it as a new video from a video editor, then open that here.");
-        if (!apply) return;
+        var samples = Samples(file, track);
+        if (samples == null) throw new InvalidDataException("An invisible data track could not be read, so it can't be removed safely.");
+        foreach (var piece in samples) Zero(file, piece.Start, piece.Length, apply);
+    }
+
+    // Where a track keeps its sound, pictures or text in the file, or null if that can't be worked out
+    static List<Piece> Samples(Stream file, Box track)
+    {
         Box sizes = Find(file, track, "mdia", "minf", "stbl", "stsz"), groups = Find(file, track, "mdia", "minf", "stbl", "stsc");
         Box near = Find(file, track, "mdia", "minf", "stbl", "stco"), far = Find(file, track, "mdia", "minf", "stbl", "co64"), chunks = near.Name != null ? near : far;
-        if (sizes.Name == null || groups.Name == null || chunks.Name == null) throw new InvalidDataException("An invisible data track could not be read, so it can't be removed safely.");
-        long fixedSize = Number(file, sizes.Body + 4, 4), chunkCount = Number(file, chunks.Body + 4, 4), groupCount = Number(file, groups.Body + 4, 4), sample = 0, group = 0;
-        long samples = Number(file, sizes.Body + 8, 4);
-        for (long chunk = 1; chunk <= chunkCount; chunk++)
+        if (sizes.Name == null || groups.Name == null || chunks.Name == null) return null;
+        byte[] size = ReadBytes(file, sizes.Body, (int)(sizes.End - sizes.Body)), run = ReadBytes(file, groups.Body, (int)(groups.End - groups.Body)), place = ReadBytes(file, chunks.Body, (int)(chunks.End - chunks.Body));
+        int width = near.Name != null ? 4 : 8;
+        if (size.Length < 12 || run.Length < 8 || place.Length < 8) return null;
+        long fixedSize = Number(size, 4, 4), count = Number(size, 8, 4), runs = Number(run, 4, 4), places = Number(place, 4, 4), sample = 0, group = 0;
+        if (run.Length < 8 + runs * 12 || place.Length < 8 + places * width || fixedSize == 0 && size.Length < 12 + count * 4 || runs == 0 && places > 0) return null;
+        if (fixedSize > 0 && fixedSize < SoundSize(file, track)) return null;
+        var pieces = new List<Piece>();
+        for (long chunk = 1; chunk <= places; chunk++)
         {
-            while (group + 1 < groupCount && Number(file, groups.Body + 8 + (group + 1) * 12, 4) <= chunk) group++;
-            long perChunk = Number(file, groups.Body + 8 + group * 12 + 4, 4), length = 0;
-            for (long i = 0; i < perChunk && sample < samples; i++, sample++) length += fixedSize > 0 ? fixedSize : Number(file, sizes.Body + 12 + sample * 4, 4);
-            int width = near.Name != null ? 4 : 8;
-            Zero(file, Number(file, chunks.Body + 8 + (chunk - 1) * width, width), length, true);
+            while (group + 1 < runs && Number(run, 8 + (group + 1) * 12, 4) <= chunk) group++;
+            long inChunk = Math.Min(Number(run, 8 + group * 12 + 4, 4), count - sample), length = 0;
+            if (fixedSize > 0) length = inChunk * fixedSize;
+            else for (long i = 0; i < inChunk; i++) length += Number(size, 12 + (sample + i) * 4, 4);
+            sample += inChunk;
+            long start = Number(place, 8 + (chunk - 1) * width, width);
+            if (start < 0 || start + length > file.Length) throw new InvalidDataException("The video is incomplete or damaged.");
+            pieces.Add(new Piece { Start = start, Length = length });
+        }
+        return pieces;
+    }
+
+    // Bytes in one moment of uncompressed sound. Some old recordings give a smaller number, which can't be trusted to find the sound.
+    static long SoundSize(Stream file, Box track)
+    {
+        var formats = Find(file, track, "mdia", "minf", "stbl", "stsd");
+        if (TrackKind(file, track) != "soun" || formats.Name == null || formats.End - formats.Body < 36) return 0;
+        return Number(file, formats.Body + 8 + 24, 2) * Number(file, formats.Body + 8 + 26, 2) / 8;
+    }
+
+    static string TrackKind(Stream file, Box track)
+    {
+        var handler = Find(file, track, "mdia", "hdlr");
+        return handler.Name == null ? "" : Latin.GetString(ReadBytes(file, handler.Body + 8, 4));
+    }
+
+    // Drones can write their position as subtitles, which most players leave off
+    bool HoldsLocation(Stream file, Box track)
+    {
+        if (!TextTracks.Contains(TrackKind(file, track))) return false;
+        var samples = inFragments ? null : Samples(file, track);
+        var text = new StringBuilder();
+        if (samples != null) foreach (var piece in samples) if (text.Length < MostText) text.Append(Latin.GetString(ReadBytes(file, piece.Start, (int)Math.Min(piece.Length, MostText)))).Append(' ');
+        if (Regex.IsMatch(text.ToString(), LocationText, RegexOptions.IgnoreCase)) return true;
+        AddWarning("This video has a text track, such as subtitles or chapter names. It was kept, and it can hold private words or a location. Turn on subtitles in your player to read it.");
+        return false;
+    }
+
+    // Everything in the video data that no track uses. Dashcams keep location records there, and editors leave old recordings.
+    void CleanGaps(Stream file, List<Box> top, bool apply)
+    {
+        var used = new List<Piece>();
+        foreach (var movie in top.Where(box => box.Name == "moov"))
+            foreach (var track in ReadBoxes(file, movie.Body, movie.End).Where(box => box.Name == "trak"))
+            {
+                var samples = inFragments || Find(file, track, "mdia", "minf", "stbl", "saio").Name != null ? null : Samples(file, track);
+                if (samples == null) { AddWarning("The way this video is stored means the space between its sound and pictures could not be checked. Some dashcams keep location there. To be sure, export it as a new video from a video editor, then open that here."); return; }
+                used.AddRange(samples);
+            }
+        used.Sort((a, b) => a.Start.CompareTo(b.Start));
+        foreach (var data in top.Where(box => box.Name == "mdat"))
+        {
+            long position = data.Body;
+            foreach (var piece in used.Where(piece => piece.Start + piece.Length > data.Body && piece.Start < data.End).Concat(new[] { new Piece { Start = data.End } }))
+            {
+                if (piece.Start > position && !IsZero(file, position, piece.Start))
+                {
+                    AddFound("Data between the sound and pictures that no player shows (dashcams keep location there)");
+                    Zero(file, position, piece.Start - position, apply);
+                }
+                position = Math.Max(position, piece.Start + piece.Length);
+            }
         }
     }
 
@@ -378,6 +454,7 @@ class MediaFile : ScrubFile
         return box;
     }
 
+    static long Number(byte[] data, long position, int size) { long value = 0; for (int i = 0; i < size; i++) value = value << 8 | data[position + i]; return value; }
     static long Number(Stream file, long position, int size) => ReadBytes(file, position, size).Aggregate(0L, (value, part) => value << 8 | part);
 
     static byte[] ReadBytes(Stream file, long position, int count)

@@ -28,11 +28,12 @@ class PictureFile : ScrubFile
     // =====================================================
 
     readonly byte[] source;
-    readonly bool useWindowsReader, isJpeg;
+    readonly bool useWindowsReader, isJpeg, turnUpright;
     int frames = 1;
 
-    public PictureFile(byte[] source, bool useWindowsReader)
+    public PictureFile(byte[] source, bool useWindowsReader, bool turnUpright = true)
     {
+        this.turnUpright = turnUpright;
         this.source = source;
         this.useWindowsReader = useWindowsReader;
         string text = Encoding.GetEncoding(28591).GetString(source);
@@ -90,7 +91,7 @@ class PictureFile : ScrubFile
             if (frames > 1) image.SelectActiveFrame(FrameDimension.Page, number);
 
             // Phones save photos sideways with a "turn me" tag. Turn the pixels, since the tag is removed.
-            if (image.PropertyIdList.Contains(OrientationTag))
+            if (turnUpright && image.PropertyIdList.Contains(OrientationTag))
             {
                 int turn = image.GetPropertyItem(OrientationTag).Value[0];
                 if (turn == 0 && image.GetPropertyItem(OrientationTag).Value.Length > 1) turn = image.GetPropertyItem(OrientationTag).Value[1];

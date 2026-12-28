@@ -40,6 +40,7 @@ class MainForm : Form
     readonly Label status = new Label { Dock = DockStyle.Fill, AutoSize = false, TextAlign = ContentAlignment.MiddleLeft, Margin = Theme.Pad(2, 4, 0, 0), UseMnemonic = false };
 
     CancellationTokenSource work;
+    ScrubFile shown;
     int page;
     bool refreshing;
 
@@ -198,6 +199,8 @@ class MainForm : Form
         canvas.EmptyText = file == null ? StartText : "No preview for this kind of file.\nThe box on the left shows what was found.";
         try { canvas.Picture = file == null || file.PageCount == 0 ? null : file.GetPage(number); }
         catch (Exception problem) { canvas.Picture = null; Say("FAIL: This page could not be shown. " + Explain(problem), Theme.Fail); }
+        if (shown != null && shown != file) shown.Release();
+        shown = file;
         details.Text = file == null ? "" : Describe(file);
         ShowState();
     }
@@ -305,7 +308,7 @@ class MainForm : Form
             foreach (Row row in list.Items)
             {
                 string name = Path.GetFileNameWithoutExtension(row.File.SuggestedName), path = Path.Combine(dialog.SelectedPath, name + row.File.CleanExtension);
-                for (int i = 2; File.Exists(path) || targets.ContainsValue(path); i++) path = Path.Combine(dialog.SelectedPath, name + " (" + i + ")" + row.File.CleanExtension);
+                for (int i = 2; File.Exists(path) || targets.Values.Contains(path, StringComparer.OrdinalIgnoreCase); i++) path = Path.Combine(dialog.SelectedPath, name + " (" + i + ")" + row.File.CleanExtension);
                 targets[row] = path;
             }
             await Save(targets);
@@ -336,6 +339,7 @@ class MainForm : Form
                     file.State = "FAIL";
                     if (failure == null) failure = file.Name + ": " + Explain(problem);
                 }
+                if (file != shown) file.Release();
                 RefreshRow(target.Key);
             }
         });

@@ -57,6 +57,7 @@ abstract class ScrubFile : IDisposable
         else throw new InvalidDataException("This file type isn't supported. " + Supported);
         file.SourcePath = Path.GetFullPath(path);
         file.Name = Path.GetFileName(path);
+        file.Release();
         return file;
     }
 
@@ -120,11 +121,15 @@ abstract class ScrubFile : IDisposable
     protected void AddFound(string text) { if (!Found.Contains(text)) Found.Add(text); }
     protected void AddWarning(string text) { if (!Warnings.Contains(text)) Warnings.Add(text); }
 
-    public virtual void Dispose()
+    // Let go of the unpacked page, which can take 50 MB or more. It is drawn again, with its marks, when it is needed.
+    public virtual void Release()
     {
         if (page != null) page.Dispose();
         page = null;
+        pageNumber = -1;
     }
+
+    public virtual void Dispose() => Release();
 }
 
 // A fresh screen snip. It has no original file, so erasing it is final straight away.
@@ -144,5 +149,8 @@ class SnipFile : ScrubFile
     public override void Edit(int number, Action<Picture> edit) => edit(picture);
     protected override void Write(string path, Action<string> progress, CancellationToken cancel) => File.WriteAllBytes(path, picture.ToPng());
     protected override string FindProblem(string path) => picture.FindPngProblem(File.ReadAllBytes(path));
+
+    // A snip has no original to draw it from again
+    public override void Release() { }
     public override void Dispose() => picture.Dispose();
 }
