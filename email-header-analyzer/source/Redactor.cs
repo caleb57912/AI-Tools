@@ -21,6 +21,9 @@ class Redactor
     };
     // Server IDs this short identify nothing, and hiding one such as "1" would hide every 1 in the report
     const int ShortId = 5;
+
+    // Longer text is cut in a redacted report, because searching a giant fake subject would freeze the app
+    const int LongestText = 8000;
     // =====================================================
 
     // Text to hide and what to show instead
@@ -31,8 +34,10 @@ class Redactor
         var headers = check.Headers;
         var people = RecipientHeaders.SelectMany(headers.Named).SelectMany(h => HeaderText.ReadAddresses(h.Raw)).ToList();
         var addresses = people.Select(p => p.Address).Concat(check.Hops.Select(h => h.For)).Where(a => a.Contains("@")).ToList();
-        var domains = addresses.Select(HeaderText.GetDomain)
-            .Concat(headers.All.SelectMany(h => Regex.Matches(h.Start, @"smtp\.rcpttodomain=([A-Za-z0-9.-]+)", RegexOptions.IgnoreCase).Cast<Match>()).Select(m => m.Groups[1].Value.Trim('.')))
+
+        // Microsoft 365 often records only the domain that received the email
+        var receivedAt = headers.All.SelectMany(h => Regex.Matches(h.Start, @"smtp\.rcpttodomain=([A-Za-z0-9.-]+)", RegexOptions.IgnoreCase).Cast<Match>()).Select(m => m.Groups[1].Value.Trim('.')).ToList();
+        var domains = addresses.Select(HeaderText.GetDomain).Concat(receivedAt)
             .Where(d => d.Contains(".")).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
 
         // To and Cc are written by the sender. These are written on delivery, so they show who really got the email.
@@ -41,7 +46,7 @@ class Redactor
 
         // Scammers often put their own address in To and hide the real recipient, so keep the sender's address when someone else received it
         var sender = HeaderText.ReadAddresses(headers.First("From")?.Start).FirstOrDefault();
-        if (sender != null && !delivered.Contains(sender.Address, StringComparer.OrdinalIgnoreCase) && domains.Any(d => !DomainList.SameOwner(d, sender.Domain)))
+        if (sender != null && !delivered.Contains(sender.Address, StringComparer.OrdinalIgnoreCase) && !receivedAt.Any(d => DomainList.SameOwner(d, sender.Domain)) && domains.Any(d => !DomainList.SameOwner(d, sender.Domain)))
         {
             addresses.RemoveAll(a => a.Equals(sender.Address, StringComparison.OrdinalIgnoreCase));
             people.RemoveAll(p => p.Address.Equals(sender.Address, StringComparison.OrdinalIgnoreCase));
@@ -55,16 +60,16 @@ class Redactor
         Hide(@"\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b", "[ID]");
 
         // Gmail's automatic forwarding writes the owner's address as sam+caf_=lee=example.com@gmail.com
-        Hide(@"[^\s<>@]+\+caf_=[^\s<>@]*@[A-Za-z0-9.-]+", "[recipient]");
+        Hide(@"[^\s<>@]{1,320}\+caf_=[^\s<>@]{0,320}@[A-Za-z0-9.-]+", "[recipient]");
 
         // Mailing lists write the recipient into the bounce address, as in list+sam=example.com@lists.example.org, even when no other header names them
-        Hide(@"[^\s<>@=+]+=[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+(?=@)", "[recipient]");
+        Hide(@"[^\s<>@=+]{1,320}=(?=[A-Za-z0-9.-]{1,255}@)[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+(?=@)", "[recipient]");
         foreach (var address in addresses.Distinct(StringComparer.OrdinalIgnoreCase).OrderByDescending(a => a.Length))
         {
             // Extra text after a plus sign still reaches the same person
             int at = address.LastIndexOf('@');
             var person = address.Substring(0, at).Split('+')[0];
-            if (person != "") Hide(@"(?<![A-Za-z0-9])" + Regex.Escape(person) + @"(\+[^\s<>@]*)?" + Regex.Escape(address.Substring(at)) + @"(?![A-Za-z0-9])", "[recipient]");
+            if (person != "") Hide(@"(?<![A-Za-z0-9])" + Regex.Escape(person) + @"(\+[^\s<>@]{0,320})?" + Regex.Escape(address.Substring(at)) + @"(?![A-Za-z0-9])", "[recipient]");
             Hide(Edge(address), "[recipient]");
 
             // Mailing services put the recipient in the bounce address as sam=example.com
@@ -88,7 +93,7 @@ class Redactor
 
     // A name can match part of the sender's address, a server name or the report's own labels such as [INFO], which must stay
     static string NamePattern(string name) => (Regex.IsMatch(name, "^(PASS|WARN|FAIL|INFO)$", RegexOptions.IgnoreCase) ? @"(?<!\[)" : "")
-        + @"(?<![A-Za-z0-9]\.)(?<!@[^\s<>]*)" + Edge(name) + @"(?!\.[A-Za-z0-9])(?![^\s<>]*@)";
+        + "(?=" + Regex.Escape(name) + @")(?<![A-Za-z0-9]\.)(?<!@[^\s<>]{0,320})" + Edge(name) + @"(?!\.[A-Za-z0-9])(?![^\s<>]{0,320}@)";
 
     void Hide(string pattern, string label) => rules.Add(Tuple.Create(new Regex(pattern, RegexOptions.IgnoreCase), label));
 
@@ -98,9 +103,11 @@ class Redactor
         return text;
     }
 
+    public static string Shorten(string text) => text.Length <= LongestText ? text : text.Substring(0, LongestText) + "... (cut, " + text.Length + " letters long)";
+
     public string ShowHeader(Header header)
     {
         if (RecipientHeaders.Contains(header.Name, StringComparer.OrdinalIgnoreCase)) return "[recipient]";
-        return ShownHeaders.Contains(header.Name, StringComparer.OrdinalIgnoreCase) ? header.Value : "[hidden]";
+        return ShownHeaders.Contains(header.Name, StringComparer.OrdinalIgnoreCase) ? Shorten(header.Value) : "[hidden]";
     }
 }

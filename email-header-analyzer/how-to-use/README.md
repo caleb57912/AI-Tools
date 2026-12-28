@@ -46,6 +46,8 @@ Click **Delivery path** to see every server the email passed through, oldest fir
 
 Click **Look up IPs** to see the country, owner and abuse contact for each address your mail provider can vouch for. Addresses the sender could have made up are left out. This is the only step that uses the internet. It sends only public IP addresses to [RIPEstat](https://stat.ripe.net/).
 
+The owner of an address may be able to tell that someone looked it up, but not who.
+
 Locations are estimates, and they show where the server is, not the person. Don't block an address marked "shared". Many honest senders use it too.
 
 ## 3. Keep a report (optional)

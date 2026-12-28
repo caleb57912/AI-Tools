@@ -226,9 +226,11 @@ static class HeaderText
     {
         var kept = new StringBuilder();
         int depth = 0;
-        foreach (char c in text)
+        for (int i = 0; i < text.Length; i++)
         {
-            if (c == '(') depth++;
+            char c = text[i];
+            if (c == '\\' && depth > 0) i++;
+            else if (c == '(') depth++;
             else if (c == ')' && depth > 0) { depth--; kept.Append(' '); }
             else if (depth == 0) kept.Append(c);
         }

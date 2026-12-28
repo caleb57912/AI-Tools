@@ -15,7 +15,7 @@ static class Report
         text.AppendLine();
         if (redact) text.AppendLine("Private details hidden: recipients, tenant IDs and message IDs. Names written in the subject can remain, so read this before you share it.").AppendLine();
         text.AppendLine("From: " + check.FromText);
-        text.AppendLine("Subject: " + check.Subject);
+        text.AppendLine("Subject: " + (redact ? Redactor.Shorten(check.Subject) : check.Subject));
         text.AppendLine("RESULT: " + check.Headline);
         text.AppendLine("WHY: " + check.Why);
         text.AppendLine("LIKELY TRUE SOURCE: " + check.DescribeSource(known).Replace(". Click Look up IPs for its country and owner.", ""));

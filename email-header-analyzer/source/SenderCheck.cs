@@ -222,7 +222,17 @@ class SenderCheck
     // True when a header is above the first stop the provider didn't write
     bool AboveNextStop(Header header) => providerStops.Count > 0 && (Hops.Count == providerStops.Count || header.Place < Hops[Hops.Count - providerStops.Count - 1].Source.Place);
 
-    public static List<AuthResult> ReadResultList(string text) => SplitResults(text).Select(ReadResult).Where(r => r != null).ToList();
+    // One header holds one SPF and one DMARC result. If there are more, a sender may have slipped one in, so keep the worst.
+    public static List<AuthResult> ReadResultList(string text)
+    {
+        var results = SplitResults(text).Select(ReadResult).Where(r => r != null).ToList();
+        foreach (var method in new[] { "spf", "dmarc" })
+        {
+            var worst = results.Where(r => r.Method == method).OrderByDescending(r => r.Result == "fail").ThenBy(r => r.Result == "pass").FirstOrDefault();
+            results.RemoveAll(r => r.Method == method && r != worst);
+        }
+        return results;
+    }
 
     // Split at semicolons that are not inside quotes or (comments)
     static List<string> SplitResults(string text)
@@ -231,8 +241,12 @@ class SenderCheck
         var part = new StringBuilder();
         bool quoted = false;
         int depth = 0;
-        foreach (char c in text)
+        for (int i = 0; i < text.Length; i++)
         {
+            char c = text[i];
+
+            // A backslash makes the next character plain text. Without this, a sender's address could end the quotes early.
+            if (c == '\\' && (quoted || depth > 0) && i + 1 < text.Length) { part.Append(c).Append(text[++i]); continue; }
             if (c == '"' && depth == 0) quoted = !quoted;
             if (!quoted) depth = Math.Max(0, depth + (c == '(' ? 1 : c == ')' ? -1 : 0));
             if (c == ';' && !quoted && depth == 0) { parts.Add(part.ToString().Trim()); part.Clear(); }
@@ -247,7 +261,10 @@ class SenderCheck
         var start = Regex.Match(text, @"^([\w-]+)(?:/[0-9]+)?\s*=\s*([\w-]+)\s*(?:\(([^)]*)\))?");
         if (!start.Success) return null;
         var result = new AuthResult { Method = start.Groups[1].Value.ToLowerInvariant(), Result = start.Groups[2].Value.ToLowerInvariant(), Note = start.Groups[3].Value.Trim() };
-        foreach (Match detail in Regex.Matches(HeaderText.StripComments(text.Substring(start.Length)), @"([\w.-]+)\s*=\s*(""[^""]*""|\S+)"))
+
+        // Take a quoted value to its real end, so "a@example.com"@example.net stays an address at example.net
+        int end = start.Groups[2].Index + start.Groups[2].Length;
+        foreach (Match detail in Regex.Matches(HeaderText.StripComments(text.Substring(end)), @"(?<![^\s])([\w.-]+)\s*=\s*((?:""(?:[^""\\]|\\.)*""|[^\s""])+)"))
             if (!result.Details.ContainsKey(detail.Groups[1].Value)) result.Details[detail.Groups[1].Value] = detail.Groups[2].Value.Trim('"');
         return result;
     }

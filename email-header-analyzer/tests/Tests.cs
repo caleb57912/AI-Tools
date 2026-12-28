@@ -333,6 +333,14 @@ X-Forefront-Antispam-Report: CIP:100.24.129.5;CTRY:US;SCL:-1;SFV:SKN;H:ipw.inkyp
         Is("A fake second result can't fill in what Gmail left out", SenderCheck.Run(google + sureFake.Replace("mx.corp.example", "mx.google.com") + body).Verdict == Level.Warn);
         Is("Gmail results still pass when the sender adds no stops", SenderCheck.Run(google.Replace("spf=neutral", "spf=pass") + body).Verdict == Level.Pass);
 
+        System.Func<string, Level> at = results => SenderCheck.Run("Authentication-Results: mx.corp.example; " + results + "\n" + stranger + body).Verdict;
+        Is("A fake pass inside a quoted bounce address doesn't count", at("spf=pass smtp.mailfrom=\"a\\\";dmarc=pass header.from=example.com;b=\\\"\"@evil.example; dmarc=fail header.from=example.com") == Level.Fail);
+        Is("A fake pass inside a comment doesn't count", at("spf=pass (sender a\\);dmarc=pass header.from=example.com;b=(\\)) smtp.mailfrom=evil.example; dmarc=none header.from=example.com") == Level.Warn);
+        Is("Of two DMARC results the worst counts", at("spf=none; dmarc=pass header.from=example.com; dmarc=fail header.from=example.com") == Level.Fail && at("spf=none; dmarc=pass header.from=example.com; dmarc=none header.from=example.com") == Level.Warn);
+        Is("A quoted bounce address belongs to the domain after the quotes", at("spf=pass smtp.mailfrom=\"a@example.com\"@evil.example") == Level.Warn);
+        Is("A bounce domain written inside a comment doesn't count", at("spf=pass (domain of \"(x) smtp.mailfrom=a@example.com \"@evil.example) smtp.mailfrom=evil.example") == Level.Warn);
+        Is("The same results without tricks still pass", at("spf=pass (ok) smtp.mailfrom=\"a b\"@example.com") == Level.Pass);
+
         // Yahoo's and iCloud's layouts, rebuilt with made-up names
         var yahoo = "Authentication-Results: atlas-production.example.yahoo.com; dkim=pass header.i=@example.com; spf=pass smtp.mailfrom=example.com; dmarc=pass(p=REJECT) header.from=example.com;\nX-Apparently-To: lee.hidden@yahoo.com; Tue, 1 Dec 2026 15:00:06 +0000\nReturn-Path: <bounce+lee.hidden=yahoo.com@example.com>\nReceived: from 198.51.100.7 (EHLO mail.example.com) by 10.1.2.3 with SMTPs (version=TLS1_3 cipher=X); Tue, 1 Dec 2026 15:00:05 +0000" + body;
         check = SenderCheck.Run(yahoo);
@@ -355,6 +363,14 @@ X-Forefront-Antispam-Report: CIP:100.24.129.5;CTRY:US;SCL:-1;SFV:SKN;H:ipw.inkyp
             Is("Hides a recipient named only in a mailing list's bounce address at " + place, !hide((stranger + "\nReturn-Path: <list-bounces+lee.hidden=" + place + "@lists.example.org>" + body).Replace("To: sam@corp.example", "To: list@lists.example.org")).Contains("lee.hidden"));
         var self = hide((stranger + "\nDelivered-To: lee.hidden@corp.example\nDelivered-To: other@example.org" + body).Replace("From: Bank <billing@example.com>", "From: Lee Hidden <lee.hidden@corp.example>").Replace("To: sam@corp.example", "To: lee.hidden@corp.example"));
         Is("Hides a recipient whose own address was faked as the sender", !self.Contains("lee.hidden@"));
+        var cc = hide((stranger + "\nX-Results: smtp.rcpttodomain=corp.example" + body).Replace("billing@example.com", "lee.hidden@corp.example").Replace("To: sam@corp.example", "To: lee.hidden@corp.example\nCc: other@example.org"));
+        Is("Hides your own address when only your domain was recorded", !cc.Contains("lee.hidden") && !cc.Contains("From: Bank <lee"));
+        foreach (var filler in new[] { new string('a', 300000), new string('=', 300000), string.Concat(Enumerable.Repeat("a.b=c", 60000)) })
+        {
+            timer.Restart();
+            var giant = hide((stranger + body).Replace("Subject: Hello", "Subject: " + filler).Replace("To: sam@", "To: Sam Lee <sam@") + "\nReturn-Path: <" + filler + "@example.org>");
+            Is("A giant subject doesn't freeze the report (" + timer.ElapsedMilliseconds + " ms)", timer.ElapsedMilliseconds < 5000 && giant.Contains("letters long"));
+        }
         var common = hide((stranger + body).Replace("To: sam@corp.example", "To: Info <info@corp.example>"));
         Is("A recipient called Info doesn't blank out the report's labels", common.Contains("[INFO]") && !common.Contains("[["));
         var sameName = hide((stranger + body).Replace("billing@example.com", "sam@example.com").Replace("To: sam@corp.example", "To: Sam <sam@corp.example>\nX-Note: Sam").Replace("Subject: Hello", "Subject: Hello Sam"));
