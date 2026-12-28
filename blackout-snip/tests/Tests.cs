@@ -706,6 +706,13 @@ static class Tests
             Call(canvas, "OnMouseWheel", new MouseEventArgs(MouseButtons.None, 0, from.X, from.Y, 120));
             Check("Window: zooming doesn't change the page", canvas.Picture.Width == faraway);
 
+            // A click that slips a little is not a crop, even on a page that is shown much smaller than it is
+            canvas.Tool = Tool.Crop;
+            Call(canvas, "OnMouseDown", new MouseEventArgs(MouseButtons.Left, 1, from.X, from.Y, 0));
+            Call(canvas, "OnMouseUp", new MouseEventArgs(MouseButtons.Left, 1, from.X + 2, from.Y + 2, 0));
+            Check("Window: a click with the crop tool changes nothing", canvas.Picture.Width == faraway);
+            canvas.Tool = Tool.Box;
+
             // Save it the way the Save button does, then look for the mark in the saved file
             string saved = Path.Combine(output, "Invoice-clean.pdf");
             File.Delete(saved);

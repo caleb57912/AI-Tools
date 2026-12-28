@@ -187,6 +187,9 @@ class Canvas : Control
             var erased = Rectangle.FromLTRB((int)Math.Floor(left), (int)Math.Floor(top), (int)Math.Ceiling(right), (int)Math.Ceiling(bottom));
             return page => page.EraseBox(erased);
         }
+
+        // A plain click is not a crop, however much of the picture one point on the screen covers
+        if (box.Width < Theme.Scale(SmallestCrop) || box.Height < Theme.Scale(SmallestCrop)) return null;
         var kept = Rectangle.FromLTRB((int)Math.Ceiling(left), (int)Math.Ceiling(top), (int)Math.Floor(right), (int)Math.Floor(bottom));
         if (kept.Width < SmallestCrop || kept.Height < SmallestCrop) return null;
         return page => page.Crop(kept);
