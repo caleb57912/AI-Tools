@@ -66,7 +66,10 @@ static class Report
             AddTitle(text, "All headers");
             foreach (var header in check.Headers.All) text.AppendLine(header.Name + ": " + (redact ? redactor.ShowHeader(header) : header.Raw));
         }
-        return redact ? redactor.Clean(text.ToString()) : text.ToString();
+
+        // Excel starts a new cell at each tab and runs one that starts with = as a formula, and the sender may have written it
+        var report = text.ToString().Replace('\t', ' ');
+        return redact ? redactor.Clean(report) : report;
     }
 
     static void AddTitle(StringBuilder text, string title) => text.AppendLine().AppendLine(title).AppendLine(new string('-', title.Length));

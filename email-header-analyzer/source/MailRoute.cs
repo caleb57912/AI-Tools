@@ -150,8 +150,9 @@ static class MailRoute
         if (SenderCheck.Provider(hop.From) != provider) return true;
         if (provider == "outlook.com") return !IsMicrosoftRelay(hop.FromIp) && !InRanges(hop.FromIp, CheckSettings.MicrosoftInside);
 
-        // A stranger's server can greet with the provider's own name, so believe only a name the provider looked up
-        return !hop.NameChecked;
+        // A stranger's server can greet with the provider's own name, so believe only a name the provider looked up.
+        // Even then, customers and students can have a computer named under their provider's or school's domain.
+        return !(hop.NameChecked && CheckSettings.NamesOnlyServers.Contains(provider));
     }
 
     // Find the server the email most likely started at, or null if the trail doesn't show one.

@@ -366,6 +366,8 @@ X-Forefront-Antispam-Report: CIP:100.24.129.5;CTRY:US;SCL:-1;SFV:SKN;H:ipw.inkyp
             Is("A made-up address in a greeting isn't believed: " + line, SenderCheck.Run("Received: " + line + arrived + sureFake + invented + body).Verdict != Level.Pass);
         var stranger = "Received: from host.example.net (host.example.net [203.0.113.66])" + arrived;
         check = SenderCheck.Run(stranger + sureFake + body);
+        Is("A computer named under the provider's own domain is still a stranger", SenderCheck.Run("Received: from pc7.dorm.corp.example (pc7.dorm.corp.example [203.0.113.66])" + arrived + sureFake + invented + body).Verdict != Level.Pass);
+        Is("Tabs in an email can't start a new cell in the report", !Report.Build(SenderCheck.Run(stranger + body.Replace("Date: ", "Date: x\t=HYPERLINK(1)")), "Test", true, true, true, true, false, new System.Collections.Generic.Dictionary<string, IpInfo>()).Contains("\t"));
         Is("Fake results from a sender don't pass when the provider adds none", check.Verdict == Level.Warn && Find(check, "Who ran the checks").Meaning.Contains("below") && Find(check, "DMARC").Level == Level.Info);
         Is("Results above the provider's stop still pass", SenderCheck.Run(sureFake.Trim() + "\n" + stranger + body).Verdict == Level.Pass);
         var google = "Received: from host.example.net (host.example.net. [203.0.113.66]) by mx.google.com with ESMTPS id 1; Tue, 1 Dec 2026 15:00:05 +0000\nAuthentication-Results: mx.google.com; spf=neutral smtp.mailfrom=example.com";
@@ -432,7 +434,7 @@ X-Forefront-Antispam-Report: CIP:100.24.129.5;CTRY:US;SCL:-1;SFV:SKN;H:ipw.inkyp
                 Is("A big provider's name on fake results doesn't pass at a small server: " + writer + " by " + server, SenderCheck.Run((stranger + sureFake + body).Replace("by mx.corp.example", "by " + server).Replace("Authentication-Results: mx.corp.example", "Authentication-Results: " + writer)).Verdict == Level.Warn);
         check = SenderCheck.Run(Gmail.Replace("app-7 (unknown [10.2.3.4])", "app-7 (unknown [192.0.2.77])") + "\nX-Originating-IP: [192.0.2.78]");
         Is("Addresses the sender could have made up are shown but never sent out", check.FindAddresses().Contains("192.0.2.77") && check.FindAddresses().Contains("192.0.2.78") && string.Join(",", check.FindLookups()) == "198.51.100.7");
-        var crowd = string.Join("\n", Enumerable.Range(1, 60).Select(i => "Received: from a" + i + ".example.com (a" + i + ".example.com [198.51.100." + i + "]) by mx.example.com with ESMTPS id 1; Tue, 1 Dec 2026 15:00:05 +0000"));
+        var crowd = string.Join("\n", Enumerable.Range(1, 60).Select(i => "Received: from a" + i + ".google.com (a" + i + ".google.com [198.51.100." + i + "]) by mx.google.com with ESMTPS id 1; Tue, 1 Dec 2026 15:00:05 +0000"));
         Is("One click looks up a limited number of addresses", SenderCheck.Run(crowd + body).FindLookups().Count == LookupSettings.MostAddresses);
         System.Func<string, string> hide = text => Report.Build(SenderCheck.Run(text), "Test", true, true, true, true, true, new System.Collections.Generic.Dictionary<string, IpInfo>());
         var tenantUser = hide(stranger.Replace(" id 1;", " id 1 for <lee.hidden@contoso.mail.onmicrosoft.com>;") + "\nReturn-Path: <bounce+lee.hidden=contoso.mail.onmicrosoft.com@example.net>" + body);

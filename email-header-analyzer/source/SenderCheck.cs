@@ -38,6 +38,9 @@ static class CheckSettings
     // so anywhere else a result down there could have been added by the sender.
     public static readonly string[] ResultsBelow = { "google.com" };
 
+    // Mail providers that don't name customers' computers under their own domain
+    public static readonly string[] NamesOnlyServers = { "google.com", "yahoo.com", "icloud.com" };
+
     // Mail filters that receive an email first and pass it on. Their servers make the final SPF, DKIM and DMARC checks fail.
     // Inky's addresses are from its public SPF record, spf-1.inkyphishfence.com, read on 2026-12-23
     public static readonly Dictionary<string, string[]> FilterServers = new Dictionary<string, string[]>
