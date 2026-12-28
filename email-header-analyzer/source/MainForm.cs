@@ -310,7 +310,7 @@ class MainForm : Form
         ShowView();
         UpdateButtons();
         var wanted = check == null ? 0 : check.FindLookups().Count;
-        lookupLabel.Text = check == null ? "" : wanted == 0 ? "No public IP addresses to look up" : "Sends only IP addresses to RIPEstat";
+        lookupLabel.Text = check == null ? "" : wanted == 0 ? "No public IP addresses to look up" : "Sends IPs to RIPEstat. The sender may notice.";
     }
 
     void ShowVerdict()

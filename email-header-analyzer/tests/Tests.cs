@@ -364,6 +364,22 @@ X-Forefront-Antispam-Report: CIP:100.24.129.5;CTRY:US;SCL:-1;SFV:SKN;H:ipw.inkyp
             check = SenderCheck.Run("Authentication-Results: mx.corp.example; dmarc=pass header.from=example.com\n" + stranger + System.Text.RegularExpressions.Regex.Replace(body, "(?m)^From: .*$", "From: " + from));
             Is("A From line without a readable address never passes: " + from, check.Verdict != Level.Pass && !check.Findings.Any(f => f.Level == Level.Pass));
         }
+        foreach (var bounce in new[] { "198.51.100.94@example.org", "x@198.51.100.94", "a=198.51.100.94=b@example.org", "bounce@example.org" })
+        {
+            check = SenderCheck.Run("Received: from BL0PR01CU001.outbound.protection.outlook.com (mail-xx2.outbound.protection.outlook.com. [40.93.0.10]) by mx.google.com with ESMTPS id 1; Tue, 1 Dec 2026 15:00:32 +0000\n"
+                + "Authentication-Results: mx.google.com; spf=pass (google.com: domain of " + bounce + " designates 40.93.0.10 as permitted sender) smtp.mailfrom=" + bounce + "; dmarc=pass header.from=example.org\n"
+                + "ARC-Seal: i=1; a=rsa-sha256; d=microsoft.com; cv=none; b=abc=\nARC-Authentication-Results: i=1; mx.microsoft.com 1; spf=fail (sender ip is 198.51.100.94) smtp.mailfrom=example.org; dmarc=fail action=none header.from=example.org; dkim=none\n"
+                + "Received: from host.example.net (198.51.100.94) by MN0PEPF00000001.mail.protection.outlook.com (10.167.1.1) with Microsoft SMTP Server id 15.20.1; Tue, 1 Dec 2026 15:00:23 +0000\n"
+                + "From: Alex <alex@example.org>\nTo: sam.lee@contoso.example\nSubject: Hi\nDate: Tue, 1 Dec 2026 15:00:20 +0000\nMessage-ID: <1@example.org>");
+            Is("An IP address in the bounce address can't hide a failed first server: " + bounce, check.Verdict == Level.Fail && Find(check, "First server").Result == "Failed, then passed");
+        }
+        foreach (var claim in new[] { "spf=pass smtp.mailfrom=example.com; dmarc=bestguesspass header.from=example.com", "dkim=pass header.d=example.com; dmarc=none header.from=example.com", "spf=fail smtp.mailfrom=evil.example; dkim=pass header.d=example.com" })
+        {
+            check = SenderCheck.Run("Authentication-Results: mx.corp.example; " + claim + "\n" + stranger + body);
+            Is("The delivery path agrees with a pass: " + claim, check.Verdict == Level.Pass && check.JudgeStep(check.Hops.Last()) == Level.Pass);
+        }
+        check = SenderCheck.Run("Authentication-Results: mx.corp.example; dmarc=pass header.from=example.com\n" + stranger + System.Text.RegularExpressions.Regex.Replace(body, "(?m)^Date: .*$", "Date: 2026-12-01T14:15:05Z"));
+        Is("Why explains a date that can't be read", check.Why == "Date: The date is not written in the standard way.");
         Is("The same results without tricks still pass", at("spf=pass (ok) smtp.mailfrom=\"a b\"@example.com") == Level.Pass);
 
         // Yahoo's and iCloud's layouts, rebuilt with made-up names

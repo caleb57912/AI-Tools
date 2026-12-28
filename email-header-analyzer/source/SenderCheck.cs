@@ -329,7 +329,9 @@ class SenderCheck
             // SPF names the address it looked at. Without one, the results belong to the next stop down.
             int place = record.Item1.Place;
             var below = Enumerable.Reverse(Hops).Where(h => h.Source.Place > place).ToList();
-            var ip = MailRoute.FindIp(record.Item2.FirstOrDefault(r => r.Method == "spf")?.Note ?? "");
+            // The note can repeat the bounce address, and a sender can put any IP address in that, so leave email addresses out.
+            var note = record.Item2.FirstOrDefault(r => r.Method == "spf")?.Note ?? "";
+            var ip = MailRoute.FindIp(Regex.Replace(note, @"\S*@\S*", " "));
             var hop = ip == "" ? null : below.FirstOrDefault(h => h.FromIp == ip) ?? Hops.LastOrDefault(h => h.FromIp == ip);
 
             // Gmail writes its results below its own stop, so the next stop down isn't the one they are about
@@ -386,8 +388,9 @@ class SenderCheck
         var result = StepResult(hop);
 
         // A pass from the relay is no good sign when the first server failed or was never checked
-        if (relay != null && story != "" && hop != source && result == "pass") return Level.Warn;
-        return result == "fail" ? Level.Fail : result == "pass" && hop.ChecksConfirmed && ProvesFrom(hop.Checks) ? Level.Pass : result == "pass" ? Level.Info : Level.Warn;
+        if (relay != null && story != "" && hop != source && (result == "pass" || ProvesFrom(hop.Checks))) return Level.Warn;
+        if (hop.ChecksConfirmed && ProvesFrom(hop.Checks)) return Level.Pass;
+        return result == "fail" ? Level.Fail : result == "pass" ? Level.Info : Level.Warn;
     }
 
     // The result that matters most at one stop
@@ -648,7 +651,7 @@ class SenderCheck
         var sent = HeaderText.ReadDate(date?.Start);
         var seen = providerStops.Select(h => h.Time).LastOrDefault(t => t != null);
         if (date == null) Add(Level.Warn, "Date", "Missing", "Real mail apps always add a date. Check that you copied all of the headers.");
-        else if (sent == null) Add(Level.Warn, "Date", "Not readable", "The date is not written in the standard way: " + date.Start);
+        else if (sent == null) Add(Level.Warn, "Date", "Not readable", "The date is not written in the standard way. The email says: " + date.Start);
         else if (seen != null && (seen.Value - sent.Value).Duration() > CheckSettings.DateGap)
             Add(Level.Warn, "Date", MailRoute.DescribeDelay((seen.Value - sent.Value).Duration()) + " off", "The email says " + MailRoute.DescribeTime(sent) + ", but it arrived " + MailRoute.DescribeTime(seen) + ". The date may be wrong or fake, or delivery was delayed.");
 
