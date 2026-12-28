@@ -178,6 +178,7 @@ static class Tests
     }
 
     static string Before(string text, string mark, string added) { int at = text.LastIndexOf(mark, StringComparison.Ordinal); return text.Substring(0, at) + added + text.Substring(at); }
+    static string ExcelNotes(byte[] zip) { using (var archive = new ZipArchive(new MemoryStream(zip))) return archive.Entries.First(entry => entry.FullName.EndsWith(".vml")).FullName; }
     static byte[] Part(byte[] zip, string name) { using (var archive = new ZipArchive(new MemoryStream(zip))) using (var stream = archive.GetEntry(name).Open()) { var memory = new MemoryStream(); stream.CopyTo(memory); return memory.ToArray(); } }
     static string PartText(byte[] zip, string name) => Encoding.UTF8.GetString(Part(zip, name));
 
@@ -239,7 +240,7 @@ static class Tests
         byte[] renamed = EditZip(word, new Dictionary<string, Func<string, string>>
         {
             { "word/document.xml", body("<w:p><w:r><w:t>KEEP first</w:t></w:r></w:p><w:p><w:pPr>" + gone + "</w:pPr>" + cut + "</w:p><w:p><w:pPr>" + gone + "</w:pPr><w:r><w:t>KEEP joined </w:t></w:r>" + cut + "</w:p><w:p><w:pPr/><w:r><w:t>KEEP last</w:t></w:r></w:p>" +
-                "<w:tbl><w:tr><w:trPr><w:del w:id=\"98\" w:author=\"x\"/></w:trPr><w:tc><w:p>" + cut + "</w:p></w:tc></w:tr></w:tbl><w:p><w:r><w:pict><v:rect xmlns:v=\"urn:schemas-microsoft-com:vml\" fillcolor=\"black [3213]\"/></w:pict></w:r></w:p>") },
+                "<w:tbl><w:tblPr><w:tblCaption w:val=\"SECRET caption\"/></w:tblPr><w:tr><w:tc><w:p><w:r><w:t>KEEP row</w:t></w:r></w:p></w:tc></w:tr><w:tr><w:tblPrEx><w:tblPrExChange w:id=\"94\" w:author=\"SECRET Person\"/></w:tblPrEx><w:tc><w:p/></w:tc></w:tr></w:tbl><w:tbl><w:tr><w:trPr><w:del w:id=\"98\" w:author=\"x\"/></w:trPr><w:tc><w:p>" + cut + "</w:p></w:tc></w:tr></w:tbl><w:p><w:r><w:pict><v:rect xmlns:v=\"urn:schemas-microsoft-com:vml\" fillcolor=\"black [3213]\" alt=\"SECRET folder\"/></w:pict></w:r></w:p>") },
             { "word/_rels/document.xml.rels", relations(relation("rId99", "customXml", "ink/ink1.xml")) }
         }, new Dictionary<string, byte[]> { { "word/ink/ink1.xml", Encoding.ASCII.GetBytes("<ink xmlns=\"http://www.w3.org/2003/InkML\"><timestamp timeString=\"SECRET time\"/></ink>") } });
         renamed = Rename(renamed, "word/document", "word/document2", "word/_rels/document", "word/_rels/document2");
@@ -251,7 +252,7 @@ static class Tests
             var page = System.Xml.Linq.XDocument.Parse(PartText(result.Data, "word/document2.xml"));
             var lines = page.Descendants().Where(e => e.Name.LocalName == "p").Select(e => e.Value).ToList();
             Check("Word: deleted paragraphs are gone, and what is left of one joins the next", lines.IndexOf("KEEP joined KEEP last") == lines.IndexOf("KEEP first") + 1);
-            Check("Word: a deleted table is gone", !page.Descendants().Any(e => e.Name.LocalName == "tbl"));
+            Check("Word: a deleted table is gone, and the other one stays", page.Descendants().Count(e => e.Name.LocalName == "tbl") == 1 && result.Text.Contains("KEEP row"));
             Check("Word: pen drawings and older-style black boxes are pointed out", result.Warnings.Contains("pen drawings") && result.Warnings.Contains("black shape"));
         }
         Check("Office: a trick file that unpacks to too much text is refused", Clean(".docx", EditZip(word, new Dictionary<string, Func<string, string>>(), new Dictionary<string, byte[]> { { "word/big.xml", new byte[201 * 1024 * 1024] } })).Problem.Contains("too large"));
@@ -282,15 +283,28 @@ static class Tests
         result = Clean(".xlsx", EditZip(excel, new Dictionary<string, Func<string, string>> { { "xl/styles.xml", text => System.Text.RegularExpressions.Regex.Replace(text, "<color [^>]*/>", "<color rgb=\"FF99CCFF\"/>") } }));
         Check("Excel: a black cell with light text is kept and pointed out", result.Text.Contains("SECRET covered") && result.Warnings.Contains("black background and text"));
 
+        // Excel: headings of a table, checkboxes next to a comment, a filtered chart line and the names of people who shared the file
+        result = Clean(".xlsx", EditZip(excel, new Dictionary<string, Func<string, string>>
+        {
+            { sheet, text => Before(text, "</worksheet>", "<tableParts xmlns:r=\"" + Links + "\" count=\"1\"><tablePart r:id=\"rId99\"/></tableParts>") },
+            { "xl/worksheets/_rels/sheet1.xml.rels", relations(relation("rId99", "table", "../tables/table1.xml")) },
+            { "xl/workbook.xml", text => Before(text, "</workbook>", "<customWorkbookViews><customWorkbookView name=\"Sam Sample - Personal View\"/></customWorkbookViews>") },
+            { "xl/charts/chart1.xml", text => text.Replace("</plotArea>", "<extLst><ext uri=\"x\"><f:filteredBarSeries xmlns:f=\"http://schemas.microsoft.com/office/drawing/2012/chart\">SAM NUMBERS</f:filteredBarSeries></ext></extLst></plotArea>").Replace("</c:plotArea>", "<c:extLst><c:ext uri=\"x\"><f:filteredBarSeries xmlns:f=\"http://schemas.microsoft.com/office/drawing/2012/chart\">SAM NUMBERS</f:filteredBarSeries></c:ext></c:extLst></c:plotArea>") },
+            { ExcelNotes(excel), text => Before(text, "</xml>", "<v:shape xmlns:v=\"urn:schemas-microsoft-com:vml\" id=\"box\"><x:ClientData xmlns:x=\"urn:schemas-microsoft-com:office:excel\" ObjectType=\"Checkbox\"/></v:shape>") }
+        }, new Dictionary<string, byte[]> { { "xl/tables/table1.xml", Encoding.ASCII.GetBytes("<table xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\" ref=\"A2:A3\"/>") } }));
+        Check("Excel: table headings on black are kept and pointed out " + result.Problem, result.Text.Contains("SECRET covered") && result.Warnings.Contains("headings on a black"));
+        Check("Excel: a checkbox stays when the comment next to it goes", result.Text.Contains("\"Checkbox\"") && !result.Text.Contains("\"Note\""));
+        Check("Excel: filtered chart data and names of shared views are gone", result.Problem == "" && !result.Text.Contains("SAM NUMBERS") && !result.Text.Contains("Personal View"));
+
         // PowerPoint: black and readable highlights, and something outside the slide
         Func<string, string, string> run = (ink, words) => "<a:r><a:rPr>" + ink + "<a:highlight><a:srgbClr val=\"000000\"/></a:highlight><a:hlinkClick xmlns:r=\"" + Links + "\" r:id=\"rId98\" tooltip=\"" + words + "\"/></a:rPr><a:t>" + words + "</a:t></a:r>";
         result = Clean(".pptx", EditZip(slides, new Dictionary<string, Func<string, string>>
         {
             { "ppt/slides/slide1.xml", text => Before(Before(text, "</p:sld>", "<p:extLst><p:ext uri=\"x\"><c:commentRel xmlns:c=\"http://schemas.microsoft.com/office/powerpoint/2018/8/main\" xmlns:r=\"" + Links + "\" r:id=\"rId97\"/></p:ext></p:extLst>"), "</p:spTree>", "<p:sp><p:nvSpPr><p:cNvPr id=\"90\" name=\"x\"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x=\"-5000000\" y=\"0\"/><a:ext cx=\"1000\" cy=\"1000\"/></a:xfrm></p:spPr><p:txBody><a:bodyPr/><a:p>" + run("", "SECRET words") + run("<a:solidFill><a:srgbClr val=\"FFFFFF\"/></a:solidFill>", "KEEP white") + "</a:p></p:txBody></p:sp>" +
-                "<p:graphicFrame><a:tbl><a:tr><a:tc><a:txBody><a:p><a:r><a:t>SECRET cell</a:t></a:r></a:p></a:txBody><a:tcPr><a:solidFill><a:srgbClr val=\"000000\"/></a:solidFill></a:tcPr></a:tc><a:tc><a:txBody><a:p><a:r><a:t>KEEP cell</a:t></a:r></a:p></a:txBody><a:tcPr/></a:tc></a:tr></a:tbl></p:graphicFrame>") },
+                "<p:graphicFrame><a:tbl><a:tblPr firstRow=\"1\"><a:tableStyleId>x</a:tableStyleId></a:tblPr><a:tr><a:tc><a:txBody><a:p><a:r><a:t>KEEP heading</a:t></a:r></a:p></a:txBody><a:tcPr><a:solidFill><a:srgbClr val=\"000000\"/></a:solidFill></a:tcPr></a:tc></a:tr><a:tr><a:tc><a:txBody><a:p><a:r><a:t>SECRET cell</a:t></a:r></a:p></a:txBody><a:tcPr><a:solidFill><a:srgbClr val=\"000000\"/></a:solidFill></a:tcPr></a:tc><a:tc><a:txBody><a:p><a:r><a:t>KEEP cell</a:t></a:r></a:p></a:txBody><a:tcPr/></a:tc></a:tr></a:tbl></p:graphicFrame>") },
             { "ppt/slides/_rels/slide1.xml.rels", relations(relation("rId98", "hyperlink", "https://keep.example/")) }
         }));
-        Check("PowerPoint: text under black is gone, light text on black is kept " + result.Problem, result.Problem == "" && !result.Text.Contains(Secret) && result.Text.Contains("KEEP white") && result.Text.Contains("KEEP cell"));
+        Check("PowerPoint: text under black is gone, light text on black is kept " + result.Problem, result.Problem == "" && !result.Text.Contains(Secret) && result.Text.Contains("KEEP white") && result.Text.Contains("KEEP cell") && result.Text.Contains("KEEP heading"));
         Check("PowerPoint: the pointer to a removed comment is gone", result.Problem == "" && !PartText(result.Data, "ppt/slides/slide1.xml").Contains("commentRel"));
         Check("PowerPoint: something outside the slide is pointed out", result.Warnings.Contains("outside the slide"));
         Check("PowerPoint: an ordinary slide isn't", !Clean(".pptx", slides).Warnings.Contains("outside the slide"));
@@ -321,6 +335,9 @@ static class Tests
         byte[] video = File.ReadAllBytes(Path.Combine(folder, "clip.mov"));
         int movie = IndexOf(video, "moov") - 4;
         Check("Video: the camera or software name in the format is gone", !Clean(".mov", video).Text.Contains("libx264\0"));
+        byte[] switchedOff = (byte[])video.Clone();
+        switchedOff[Encoding.GetEncoding(28591).GetString(switchedOff).IndexOf("tkhd", StringComparison.Ordinal) + 7] = 0;
+        Check("Video: a track that players skip is pointed out", Clean(".mov", switchedOff).Warnings.Contains("switched off") && !Clean(".mov", video).Warnings.Contains("switched off"));
         byte[] located = video.Concat(Box("gps ", Encoding.ASCII.GetBytes("SECRET place"))).ToArray();
         BigEndian(located, movie, located.Length - movie);
         result = Clean(".mov", located);

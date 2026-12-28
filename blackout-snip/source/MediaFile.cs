@@ -266,6 +266,7 @@ class MediaFile : ScrubFile
             else if (box.Name == "moov" || box.Name == "moof")
             {
                 FindTrims(file, box);
+                FindExtraTracks(file, box);
                 CleanFolder(file, box, 0);
             }
         SortPatches();
@@ -352,6 +353,18 @@ class MediaFile : ScrubFile
             if (speed > 0 && movieSpeed > 0 && played > 0) longest = Math.Max(longest, recorded / speed - played / movieSpeed);
         }
         if (longest >= ShortestTrim && longest < 1e6) AddWarning("About " + Math.Round(longest) + " seconds were trimmed off, but they are STILL IN THE FILE. Players only skip them. Export it as a new video from a video editor, then open that here.");
+    }
+
+    // Most players only play one sound track and one video track, so listening once can miss the rest
+    void FindExtraTracks(Stream file, Box movie)
+    {
+        foreach (var kindOfTrack in new Dictionary<string, string> { { "soun", "sound" }, { "vide", "video" } })
+        {
+            var tracks = ReadBoxes(file, movie.Body, movie.End).Where(box => box.Name == "trak" && TrackKind(file, box) == kindOfTrack.Key).ToList();
+            bool off = tracks.Select(track => Find(file, track, "tkhd")).Any(header => header.Name != null && (ReadBytes(file, header.Body + 3, 1)[0] & 1) == 0);
+            if (tracks.Count > 1) AddWarning("This file has " + tracks.Count + " " + kindOfTrack.Value + " tracks. Most players only play the first, and the others are STILL IN THE FILE. Export it with one " + kindOfTrack.Value + " track from a video editor, then open that here.");
+            else if (off) AddWarning("The " + kindOfTrack.Value + " track is switched off, so players may skip it, but it is STILL IN THE FILE. Export it as a new video from a video editor, then open that here.");
+        }
     }
 
     // Some phones and action cameras record location and motion as an extra invisible track

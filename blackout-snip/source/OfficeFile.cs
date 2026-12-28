@@ -30,7 +30,7 @@ class OfficeFile : ScrubFile
 
     // Parts that are known to be ordinary content. Any other part gets a warning instead of being trusted.
     const string Known = @"^\[Content_Types\]\.xml$|\.rels$|^word/(document\d*|styles|stylesWithEffects|settings|webSettings|fontTable|numbering|footnotes|endnotes|header\d*|footer\d*)\.xml$|/theme/|/media/|/fonts/|/charts/|/diagrams/|/drawings/|/ink/" +
-        @"|^xl/(workbook\d*|styles|sharedStrings|metadata)\.xml$|^xl/(worksheets|chartsheets|tables|richData)/|^ppt/(presentation\d*|presProps|viewProps|tableStyles|changesInfos/.*|revisionInfo)\.xml$|^ppt/(slides|slideLayouts|slideMasters|notesSlides|notesMasters|handoutMasters)/";
+        @"|^xl/(workbook\d*|styles|sharedStrings|metadata)\.xml$|^xl/(ctrlProps|worksheets|chartsheets|tables|richData)/|^ppt/(presentation\d*|presProps|viewProps|tableStyles|changesInfos/.*|revisionInfo)\.xml$|^ppt/(slides|slideLayouts|slideMasters|notesSlides|notesMasters|handoutMasters)/";
 
     // Parts that are fetched by number, so one that is no longer mentioned is a leftover
     const string Mentioned = "/(image|hyperlink|chart|chartEx|media|video|audio|oleObject|package|diagramData|diagramLayout|diagramQuickStyle|diagramColors|hdphoto)$";
@@ -131,11 +131,27 @@ class OfficeFile : ScrubFile
         foreach (var document in documents.Values)
             foreach (var note in document.DescendantNodes().Where(node => node is XComment || node is XProcessingInstruction).ToList()) { note.Remove(); AddFound("Notes hidden in the file's code"); }
 
-        // Buttons and boxes that ran on macros. Their pictures stay
-        foreach (var document in documents.Values)
+        // Buttons and boxes whose workings were dropped with the macros. Ordinary checkboxes and lists stay
+        foreach (string name in documents.Keys.ToList())
+            foreach (var control in documents[name].Descendants().Where(e => e.Name.LocalName == "control" && (e.Name.Namespace == W || e.Name.Namespace == X || e.Name.Namespace == P) && Target(name, (string)e.Attribute(R + "id")) == null).ToList())
+            {
+                // Take away the wrapping around it too, once nothing is left inside
+                var wrap = control.Parent;
+                control.Remove();
+                while (wrap != null && wrap.Parent != null && new[] { "Choice", "Fallback", "AlternateContent", "controls" }.Contains(wrap.Name.LocalName) && !(wrap.Name.LocalName == "AlternateContent" ? wrap.Elements().Any(e => e.HasElements) : wrap.HasElements))
+                {
+                    var outer = wrap.Parent;
+                    wrap.Remove();
+                    wrap = outer;
+                }
+                AddFound("Macros and controls");
+            }
+
+        // Lines and bars hidden with the chart filter button keep their numbers
+        foreach (var hidden in documents.Where(part => part.Key.Contains("/charts/")).SelectMany(part => part.Value.Descendants()).Where(e => Regex.IsMatch(e.Name.LocalName, "^filtered.*Series$")).ToList())
         {
-            foreach (var group in document.Descendants().Where(e => e.Name.LocalName == "AlternateContent" && e.Descendants().Any(IsControls)).ToList()) if (group.Parent != null) group.Remove();
-            foreach (var control in document.Descendants().Where(e => IsControls(e) || e.Name == W + "control").ToList()) if (control.Parent != null) { control.Remove(); AddFound("Macros and controls"); }
+            RemoveWithBox(hidden);
+            AddFound("Chart data that was filtered out");
         }
 
         // Charts carry a full copy of their spreadsheet. The chart still shows without it.
@@ -164,8 +180,6 @@ class OfficeFile : ScrubFile
             else if (!Regex.IsMatch(name, Known, RegexOptions.IgnoreCase)) AddWarning("Part \"" + name + "\" is not one this tool knows, so it was kept as it is.");
         AddWarning("Read it through before sharing. Text you can still see is kept. To black out parts of a page, save it as a PDF in Office and open that here.");
     }
-
-    static bool IsControls(XElement e) => e.Name.LocalName == "controls" && (e.Name.Namespace == X || e.Name.Namespace == P);
 
     // Removing text or a picture leaves its link or image file behind in the zip. Drop links nothing mentions, then parts nothing links to.
     void DropUnused()
@@ -219,7 +233,7 @@ class OfficeFile : ScrubFile
             }
             var deleted = root.Descendants(W + "p").Where(e => e.Elements(W + "pPr").Elements(W + "rPr").Elements().Any(mark => mark.Name == W + "del" || mark.Name == W + "moveFrom")).ToList();
             changes += RemoveAll(root, e => e.Name == W + "del" || e.Name == W + "moveFrom" || e.Name == W + "delText" || e.Name == W + "delInstrText");
-            changes += RemoveAll(root, e => e.Name.Namespace == W && (e.Name.LocalName.EndsWith("PrChange") || e.Name.LocalName == "tblGridChange" || e.Name.LocalName == "numberingChange"));
+            changes += RemoveAll(root, e => e.Name.Namespace == W && (e.Name.LocalName.EndsWith("PrChange") || e.Name.LocalName == "tblPrExChange" || e.Name.LocalName == "tblGridChange" || e.Name.LocalName == "numberingChange"));
             changes += RemoveAll(root, e => e.Name.Namespace == W && Regex.IsMatch(e.Name.LocalName, "^(moveFrom|moveTo|customXml(Ins|Del|MoveFrom|MoveTo))Range(Start|End)$|^cell(Ins|Del|Merge)$"));
             foreach (var added in root.Descendants().Where(e => e.Name == W + "ins" || e.Name == W + "moveTo").Reverse().ToList()) { added.ReplaceWith(added.Nodes()); changes++; }
             foreach (var paragraph in deleted) JoinNext(paragraph);
@@ -317,7 +331,13 @@ class OfficeFile : ScrubFile
     {
         var book = documents[main].Root;
         if (RemoveAll(book, e => e.Name.LocalName == "absPath") > 0) AddFound("Folder path on your computer");
-        if (RemoveAll(book, e => e.Name.LocalName == "fileSharing" || e.Name.LocalName == "documentId") > 0) AddFound("User names");
+        int names = RemoveAll(book, e => e.Name.LocalName == "fileSharing" || e.Name.LocalName == "documentId" || e.Name.LocalName == "customWorkbookViews");
+        foreach (var part in documents.Where(part => part.Key.StartsWith("xl/", StringComparison.OrdinalIgnoreCase)))
+        {
+            names += RemoveAll(part.Value.Root, e => e.Name == X + "customSheetViews");
+            if (part.Key.StartsWith("xl/pivotCache/", StringComparison.OrdinalIgnoreCase)) names += RemoveAttributes(part.Value.Root, a => a.Name.LocalName == "refreshedBy" || a.Name.LocalName == "refreshedDate");
+        }
+        if (names > 0) AddFound("User names");
         RemoveAttributes(book, a => a.Name.LocalName == "documentId" || a.Name.LocalName == "codeName");
         var hidden = book.Descendants(X + "sheet").Where(e => e.Attribute("state") != null && (string)e.Attribute("state") != "visible").Select(e => (string)e.Attribute("name")).ToList();
         if (hidden.Count > 0) AddWarning("Hidden sheets are still in the file: " + string.Join(", ", hidden) + ". Unhide them in Excel to check or delete them.");
@@ -369,11 +389,14 @@ class OfficeFile : ScrubFile
             var sheet = documents[name].Root;
             RemoveAttributes(sheet, a => a.Name.LocalName == "uid");
             var emptied = new HashSet<string>();
+            var headings = Headings(name);
             foreach (var cell in sheet.Descendants(X + "c").ToList())
             {
                 if (cell.HasElements && readable.Contains((string)cell.Attribute("s") ?? "0")) AddWarning("Some cells have a black background and text in another color. They were kept, because they may be readable. Empty them in Excel if they were meant to be hidden.");
                 if (cell.HasElements && unseen.Contains((string)cell.Attribute("s") ?? "0")) AddWarning("Some cells hide their value with white text or a hidden number format. They are still in the file.");
-                if (covered.Contains((string)cell.Attribute("s") ?? "0") && cell.HasElements)
+                if (covered.Contains((string)cell.Attribute("s") ?? "0") && cell.HasElements && headings.Contains((string)cell.Attribute("r") ?? ""))
+                    AddWarning("A table has headings on a black background. They were kept, because a table's style usually makes them white. Change them in Excel if they were meant to be hidden.");
+                else if (covered.Contains((string)cell.Attribute("s") ?? "0") && cell.HasElements)
                 {
                     // Cells that share this formula keep their values, but can't keep a formula that is gone
                     var formula = cell.Element(X + "f");
@@ -402,6 +425,10 @@ class OfficeFile : ScrubFile
             {
                 string drawing = Target(name, (string)old.Attribute(R + "id"));
                 if (drawing == null || !documents.ContainsKey(drawing) || !documents[drawing].Descendants().Any(e => (string)e.Attribute("ObjectType") == "Note")) continue;
+
+                // Checkboxes and lists share this drawing with the comments
+                foreach (var note in documents[drawing].Descendants().Where(e => (string)e.Attribute("ObjectType") == "Note").Select(e => e.Parent).ToList()) note.Remove();
+                if (documents[drawing].Descendants().Any(e => e.Attribute("ObjectType") != null)) continue;
                 RemoveLink(name, (string)old.Attribute(R + "id"));
                 RemovePart(drawing);
                 old.Remove();
@@ -416,6 +443,27 @@ class OfficeFile : ScrubFile
         foreach (var entry in documents["xl/sharedStrings.xml"].Root.Elements(X + "si"))
             if (!used.Contains(index++.ToString()) && entry.Value != "") { entry.ReplaceNodes(new XElement(X + "t")); AddFound("Leftover text that no cell uses"); }
     }
+
+    // The cells in the heading row of each table on a sheet, such as A1, B1 and C1
+    HashSet<string> Headings(string sheet)
+    {
+        var cells = new HashSet<string>();
+        foreach (var part in documents[sheet].Descendants(X + "tablePart").Select(e => Target(sheet, (string)e.Attribute(R + "id"))).Where(part => part != null && documents.ContainsKey(part)))
+        {
+            var table = documents[part].Root;
+            var place = Regex.Match((string)table.Attribute("ref") ?? "", @"^([A-Z]{1,3})(\d+):([A-Z]{1,3})\d+$");
+            if (!place.Success || (string)table.Attribute("headerRowCount") == "0") continue;
+            for (int column = Column(place.Groups[1].Value); column <= Column(place.Groups[3].Value); column++)
+            {
+                string letters = "";
+                for (int left = column; left > 0; left = (left - 1) / 26) letters = (char)('A' + (left - 1) % 26) + letters;
+                cells.Add(letters + place.Groups[2].Value);
+            }
+        }
+        return cells;
+    }
+
+    static int Column(string letters) => letters.Aggregate(0, (value, letter) => value * 26 + letter - 'A' + 1);
 
     // Only plain black counts. Theme color 1 is the normal black text color, and 8 and 64 are black in the old color list.
     static bool IsBlack(XElement color, string blackTheme)
@@ -474,12 +522,15 @@ class OfficeFile : ScrubFile
                 if (shape.Attribute("name") != null) shape.SetAttributeValue("name", "Item " + (string)shape.Attribute("id"));
                 if (IsYes(shape.Attribute("hidden"))) AddWarning("A picture or shape is hidden but still in the file.");
             }
+            // The older drawing format, and Word tables, keep descriptions of their own
+            if (RemoveAttributes(root, a => a.Parent.Name.NamespaceName == "urn:schemas-microsoft-com:vml" && (a.Name == "alt" || a.Name == "title" || a.Name.NamespaceName == "urn:schemas-microsoft-com:office:office" && a.Name.LocalName == "title") && a.Value != "") +
+                RemoveAll(root, e => e.Name == W + "tblCaption" || e.Name == W + "tblDescription") > 0) AddFound("Picture descriptions (alt text)");
             foreach (var run in root.Descendants(A + "r").Where(run => run.Elements(A + "rPr").Elements(A + "highlight").Elements().Any(IsBlackColor) ||
                 run.Ancestors(A + "tc").Take(1).Elements(A + "tcPr").Elements(A + "solidFill").Elements().Any(IsBlackColor)).ToList())
             {
                 // Light text on black was meant to be read
                 var ink = run.Elements(A + "rPr").Elements(A + "solidFill").Elements().FirstOrDefault();
-                if (ink != null && !IsBlackColor(ink)) { AddWarning("Some light text sits on a black background. It was kept, because it looks readable."); continue; }
+                if (ink != null && !IsBlackColor(ink) || ink == null && IsStyledCell(run.Ancestors(A + "tc").FirstOrDefault())) { AddWarning("Some light text sits on a black background. It was kept, because it looks readable."); continue; }
                 Redact(run.Elements(A + "t"));
                 RemoveAll(run, e => e.Name.LocalName == "hlinkClick" || e.Name.LocalName == "hlinkMouseOver");
             }
@@ -572,6 +623,17 @@ class OfficeFile : ScrubFile
     static bool IsYes(XAttribute value) => value != null && (value.Value == "1" || value.Value == "true");
     static bool IsOn(XElement e) => !new[] { "0", "false", "off" }.Contains((string)e.Attribute(W + "val") ?? "1");
     static bool IsDark(string color) => color != null && Regex.IsMatch(color, "^[0-2][0-9A-F][0-2][0-9A-F][0-2][0-9A-F]$", RegexOptions.IgnoreCase);
+
+    // The headings of a slide table usually get white text from the table's style, which isn't written on the text itself
+    static bool IsStyledCell(XElement cell)
+    {
+        var table = cell == null ? null : cell.Ancestors(A + "tbl").FirstOrDefault();
+        var look = table == null ? null : table.Element(A + "tblPr");
+        if (look == null || look.Element(A + "tableStyleId") == null) return false;
+        var row = cell.Parent;
+        return IsYes(look.Attribute("firstRow")) && row == table.Elements(A + "tr").First() || IsYes(look.Attribute("lastRow")) && row == table.Elements(A + "tr").Last() ||
+            IsYes(look.Attribute("firstCol")) && cell == row.Elements(A + "tc").First() || IsYes(look.Attribute("lastCol")) && cell == row.Elements(A + "tc").Last();
+    }
 
     // Black in shapes and slide text: a color number, the theme's text color, or Windows' own black
     static bool IsBlackColor(XElement color)
