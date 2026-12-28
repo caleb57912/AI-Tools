@@ -332,7 +332,7 @@ async function openLesson(name) {
   if (busy() || !await settle()) return;
   let file, next = { name, notes: '', comments: [], links: [], modified: 0, written: '', locked: false, dirty: false };
   try { file = await (await folder.getFileHandle(name)).getFile(); }
-  catch { return showStatus(`"${name}" is no longer in the folder.`, true); }
+  catch (e) { return showStatus(`Could not open "${name}". ${reason(e)}`, true); }
   let problem = '';
   try {
     const notesFile = await (await folder.getFileHandle(name + NOTES_ENDING)).getFile();

@@ -229,6 +229,9 @@ async function problemTests(t) {
   await t.opened('Live.webm');
   check('a recording with no length gets one', Math.abs(await page.evaluate(() => video.duration) - 20) < .5 && !await t.text('videoError'));
 
+  await page.evaluate(() => openLesson('Not there.mp4'));
+  check('a missing video is explained', (await t.text('status')).includes('moved') && await page.evaluate(() => lesson.name) === 'Live.webm');
+
   // Permission lost while typing, then given back
   await page.evaluate(() => {
     const real = FileSystemFileHandle.prototype.createWritable;
