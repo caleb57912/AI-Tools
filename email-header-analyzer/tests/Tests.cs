@@ -250,6 +250,10 @@ X-Forefront-Antispam-Report: CIP:100.24.129.5;CTRY:US;SCL:-1;SFV:SKN;H:ipw.inkyp
         Is("Ordinary writing gives no result", SenderCheck.Run("Hi Sam, see you at lunch.\nThanks") == null);
         Is("Lost line indents still work", SenderCheck.Run(string.Join("\n", Gmail.Split('\n').Select(l => l.Trim()))).Verdict == Level.Pass);
         Is("An empty line after every line still works", SenderCheck.Run(Gmail.Replace("\r", "").Replace("\n", "\n\n")).Verdict == Level.Pass);
+        var whole = Gmail.Replace("\r", "") + "\n\nHi Sam,\n\nFrom: Alex <alex@example.net>\nSent: Monday";
+        foreach (var gap in new[] { "    ", "\t", "" })
+            Is("An indented email's message isn't read as headers", SenderCheck.Run(string.Join("\n", whole.Split('\n').Select(l => l == "" ? gap : (gap == "" ? "  " : gap) + l))).Verdict == Level.Pass);
+        Is("An indented paste with an empty line after every line works", SenderCheck.Run(string.Join("\n  \n", Gmail.Replace("\r", "").Split('\n').Select(l => "  " + l))).Verdict == Level.Pass);
         foreach (var sample in new[] { Microsoft365, Relayed })
         {
             var spaced = SenderCheck.Run(sample.Replace("\r", "").Replace("\n", "\n\n"));

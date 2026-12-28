@@ -60,6 +60,11 @@ class EmailHeaders
     public static EmailHeaders Parse(string text)
     {
         var lines = (text ?? "").Replace("\r\n", "\n").Replace('\r', '\n').TrimStart('\uFEFF', '\n').Split('\n');
+
+        // When every line is indented, the empty line that ends the headers is too, so undo that before looking for it
+        var top = lines.SkipWhile(l => l.Trim() == "").TakeWhile(l => l.Trim() != "").ToList();
+        int shared = top.Count == 0 ? 0 : top.Min(l => l.Length - l.TrimStart().Length);
+        if (shared > 0) lines = lines.SkipWhile(l => l.Trim() == "").Select(l => l.Length - l.TrimStart().Length < shared ? l.TrimStart() : l.Substring(shared)).ToArray();
         int end = Array.FindIndex(lines, l => l.Length == 0);
         if (end >= 0)
         {
