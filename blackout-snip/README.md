@@ -31,7 +31,7 @@ This app shows what it finds and saves a clean copy. Your original file is never
 | 🖼️ **Pictures** | Location, phone model, dates, edit history, thumbnails and parts that were cropped off. JPG, PNG, GIF, BMP, TIFF, WebP, HEIC and AVIF |
 | 📄 **PDFs** | Text under black boxes, comments, attachments, scripts and author details. Every page becomes a picture, so its text can't be selected any more |
 | 📝 **Word, Excel and PowerPoint** | Author, comments, tracked changes, hidden text, speaker notes, macros, cropped-off parts of pictures and text under black highlighting. DOCX, XLSX and PPTX |
-| 🎵 **Audio and video** | Tags, cover pictures, dates, invisible data tracks, and location that cameras store inside the frames, between them or as subtitles. The sound and picture stay the same. MP3, WAV, FLAC, M4A, MP4 and MOV |
+| 🎵 **Audio and video** | Tags, cover pictures, dates, timecodes, invisible data tracks, and location that cameras store inside the frames, between them or as subtitles. The sound and picture stay the same. MP3, WAV, FLAC, M4A, MP4 and MOV |
 | ✂️ **New snips** | Capture part of your screen and black things out before anyone sees it |
 
 ## 🚀 How it works

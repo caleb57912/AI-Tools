@@ -61,6 +61,7 @@ class OfficeFile : ScrubFile
     static readonly XNamespace A = "http://schemas.openxmlformats.org/drawingml/2006/main";
     static readonly XNamespace X = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
     static readonly XNamespace P = "http://schemas.openxmlformats.org/presentationml/2006/main";
+    static readonly XNamespace M = "http://schemas.openxmlformats.org/officeDocument/2006/math";
     static readonly XNamespace R = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
     static readonly XNamespace Rels = "http://schemas.openxmlformats.org/package/2006/relationships";
 
@@ -286,7 +287,7 @@ class OfficeFile : ScrubFile
 
         // Black set through a named style isn't in the text itself
         if (!documents.ContainsKey("word/styles.xml")) return;
-        var dark = documents["word/styles.xml"].Root.Elements(W + "style").Where(style => (string)style.Attribute(W + "type") != "table" && (style.Descendants(W + "shd").Attributes(W + "fill").Any(fill => IsDark(fill.Value)) || style.Descendants(W + "highlight").Attributes(W + "val").Any(color => color.Value == "black"))).Select(style => (string)style.Attribute(W + "styleId")).ToList();
+        var dark = documents["word/styles.xml"].Root.Elements(W + "style").Where(style => (string)style.Attribute(W + "type") != "table" && (style.Descendants(W + "shd").Any(shade => IsDark(Background(shade))) || style.Descendants(W + "highlight").Attributes(W + "val").Any(color => color.Value == "black"))).Select(style => (string)style.Attribute(W + "styleId")).ToList();
         if (documents.Values.SelectMany(document => document.Descendants()).Any(e => (e.Name == W + "pStyle" || e.Name == W + "rStyle") && dark.Contains((string)e.Attribute(W + "val")))) AddWarning("Some text gets a black background from a named style. It was kept. Delete it in Word if it was meant to be hidden.");
     }
 
@@ -315,15 +316,16 @@ class OfficeFile : ScrubFile
     // Text covered by a black highlight or black shading is still there. Replace it.
     void RedactWord(XElement root)
     {
-        foreach (var run in root.Descendants(W + "r").ToList())
+        foreach (var run in root.Descendants().Where(e => e.Name == W + "r" || e.Name == M + "r").ToList())
         {
             var style = run.Element(W + "rPr");
             string ink = style == null ? null : (string)style.Elements(W + "color").Attributes(W + "val").FirstOrDefault();
             bool highlighted = style != null && (string)style.Elements(W + "highlight").Attributes(W + "val").FirstOrDefault() == "black";
             var paragraph = run.Ancestors(W + "p").FirstOrDefault();
             var cell = run.Ancestors(W + "tc").FirstOrDefault();
-            var shades = new[] { style, paragraph == null ? null : paragraph.Element(W + "pPr"), cell == null ? null : cell.Element(W + "tcPr") }.Where(e => e != null).Elements(W + "shd").Attributes(W + "fill");
-            bool shaded = shades.Any(fill => IsDark(fill.Value));
+            var shades = new[] { style, paragraph == null ? null : paragraph.Element(W + "pPr"), cell == null ? null : cell.Element(W + "tcPr") }.Where(e => e != null).Elements(W + "shd").ToList();
+            bool shaded = shades.Any(shade => IsDark(Background(shade)));
+            if (shades.Any(IsDarkPattern) && run.Descendants().Any(e => IsText(e) && e.Value.Trim() != "")) AddWarning("Some text sits on a dark pattern. It was kept. Delete it in Word if it was meant to be hidden.");
             if (!highlighted && !shaded)
             {
                 if (ink != null && Regex.IsMatch(ink, "^F[A-F0-9]F[A-F0-9]F[A-F0-9]$", RegexOptions.IgnoreCase) && run.Descendants().Any(e => IsText(e) && e.Value.Trim() != "")) AddWarning("Some text is white or nearly white, so it may be hard to see. Check for it.");
@@ -335,6 +337,21 @@ class OfficeFile : ScrubFile
             if (dark) Redact(run.Descendants().Where(IsText));
             else if (run.Descendants().Any(e => IsText(e) && e.Value.Trim() != "")) AddWarning("Some light text sits on a black background. It was kept, because it looks readable.");
         }
+    }
+
+    // Black can be the background color itself, or a solid pattern drawn over it in the pattern's own color
+    static string Background(XElement shade)
+    {
+        if ((string)shade.Attribute(W + "val") != "solid") return (string)shade.Attribute(W + "fill");
+        string color = (string)shade.Attribute(W + "color");
+        return color == null || color == "auto" ? "000000" : color;
+    }
+
+    // Dots or stripes that cover at least half of the background with a dark color
+    static bool IsDarkPattern(XElement shade)
+    {
+        string color = (string)shade.Attribute(W + "color");
+        return Regex.IsMatch((string)shade.Attribute(W + "val") ?? "", "^(pct[5-9][0-9]|dark.+|.+(Stripe|Cross))$") && (color == null || color == "auto" || IsDark(color));
     }
 
     // ---------- Excel ----------
@@ -641,7 +658,7 @@ class OfficeFile : ScrubFile
     }
 
     // ---------- Shared helpers ----------
-    static bool IsText(XElement e) => e.Name == W + "t" || e.Name == W + "instrText" || e.Name == A + "t";
+    static bool IsText(XElement e) => e.Name == W + "t" || e.Name == W + "instrText" || e.Name == A + "t" || e.Name == M + "t";
     static bool IsYes(XAttribute value) => value != null && (value.Value == "1" || value.Value == "true");
     static bool IsOn(XElement e) => !new[] { "0", "false", "off" }.Contains((string)e.Attribute(W + "val") ?? "1");
     static bool IsDark(string color) => color != null && Regex.IsMatch(color, "^[0-2][0-9A-F][0-2][0-9A-F][0-2][0-9A-F]$", RegexOptions.IgnoreCase);

@@ -220,6 +220,16 @@ static class Tests
         Check("Word: black from a named style, and a path in a hidden field, are pointed out", result.Warnings.Contains("named style") && result.Warnings.Contains("hidden field"));
         Check("Word: ordinary files don't get those warnings", !Clean(".docx", word).Warnings.Contains("named style"));
 
+        // Word: black made with a pattern instead of a color, and an equation
+        Func<string, string, string> shade = (look, words) => "<w:p><w:r><w:rPr><w:color w:val=\"000000\"/><w:shd " + look + "/></w:rPr><w:t>" + words + "</w:t></w:r></w:p>";
+        result = Clean(".docx", EditZip(word, new Dictionary<string, Func<string, string>>
+        {
+            { "word/document.xml", body(shade("w:val=\"solid\" w:color=\"000000\" w:fill=\"auto\"", "SECRET solid") + shade("w:val=\"solid\" w:color=\"auto\" w:fill=\"FFFFFF\"", "SECRET automatic") + shade("w:val=\"solid\" w:color=\"FFFF00\" w:fill=\"000000\"", "KEEP yellow") + shade("w:val=\"pct75\" w:color=\"auto\" w:fill=\"auto\"", "KEEP pattern") +
+                "<w:p><m:oMath xmlns:m=\"http://schemas.openxmlformats.org/officeDocument/2006/math\"><m:r><w:rPr><w:highlight w:val=\"black\"/></w:rPr><m:t>SECRET sum</m:t></m:r><m:r><m:t>KEEP sum</m:t></m:r></m:oMath></w:p>") }
+        }));
+        Check("Word: text on a solid black pattern and in a blacked-out equation is gone " + result.Problem, result.Problem == "" && !result.Text.Contains(Secret));
+        Check("Word: text on other colors and patterns is kept, and a dark pattern is pointed out", new[] { "KEEP yellow", "KEEP pattern", "KEEP sum" }.All(result.Text.Contains) && result.Warnings.Contains("dark pattern") && !Clean(".docx", word).Warnings.Contains("dark pattern"));
+
         // Word: a sideways photo with its right half cropped off, a cropped drawing, and a footnote of hidden text
         string crop = "<pic:blipFill xmlns:pic=\"http://schemas.openxmlformats.org/drawingml/2006/picture\">{0}<a:srcRect xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\" r=\"50000\"/></pic:blipFill>";
         string drawing = string.Format(Blip, "rId98").Replace("/>", "><a:extLst><a:ext uri=\"x\"><v:svgBlip xmlns:v=\"http://schemas.microsoft.com/office/drawing/2016/SVG/main\" r:embed=\"rId97\"/></a:ext></a:extLst></a:blip>");
@@ -392,6 +402,10 @@ static class Tests
         place.CopyTo(titles, Encoding.GetEncoding(28591).GetString(titles).IndexOf("SECRET location track", StringComparison.Ordinal));
         result = Clean(".mov", titles);
         Check("Video: subtitles that hold a location are gone " + result.Problem, place.Length == sample.Length && result.Problem == "" && !result.Text.Contains(Secret) && !result.Text.Contains("12.34567"));
+
+        // timecode.mov has a track with the name of the clip and the time of day
+        result = Clean(".mov", File.ReadAllBytes(Path.Combine(folder, "timecode.mov")));
+        Check("Video: the timecode track is gone " + result.Problem, result.Problem == "" && !result.Text.Contains(Secret) && !result.Text.Contains("mhlrtmcd") && result.Found.Contains("Timecode"));
 
         // clip.mov has a note from its encoder in the first frame, stored the way Tesla dashcams store location
         Check("Video: notes inside the frames are gone", Encoding.ASCII.GetString(video).Contains("x264 - core") && !Clean(".mov", video).Text.Contains("x264 - core"));

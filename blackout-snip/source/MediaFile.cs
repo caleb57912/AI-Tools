@@ -13,7 +13,7 @@ class MediaFile : ScrubFile
     static readonly string[] VideoFolders = { "moov", "trak", "mdia", "minf", "stbl", "edts", "dinf", "mvex", "moof", "traf" };
     static readonly string[] VideoTags = { "udta", "meta", "uuid", "free", "skip", "XMP_", "ID32" };
     static readonly string[] VideoTopLevel = { "ftyp", "moov", "mdat", "wide", "moof", "mfra", "sidx", "styp", "pnot" };
-    static readonly string[] VideoTracks = { "vide", "soun", "tmcd", "text", "sbtl", "subt", "clcp" };
+    static readonly string[] VideoTracks = { "vide", "soun", "text", "sbtl", "subt", "clcp" };
     static readonly string[] TextTracks = { "text", "sbtl", "subt", "clcp" };
 
     // Text that looks like a position: two numbers with at least three decimals, close together. Read up to this many letters of each piece.
@@ -297,6 +297,11 @@ class MediaFile : ScrubFile
                 long size = box.End - box.Body - 24;
                 if (size > 0 && ReadBytes(file, box.Body + 24, (int)size).Any(value => value != 0)) { AddFound("Name of the recording software"); Zero(file, box.Body + 24, size); }
             }
+            else if (box.Name == "tref")
+            {
+                // Timecode tracks are removed, so nothing may point to one. Zero means "no track".
+                foreach (var link in ReadBoxes(file, box.Body, box.End).Where(link => link.Name == "tmcd")) Zero(file, link.Body, link.End - link.Body);
+            }
             else if (box.Name == "stsd") CleanFormats(file, box);
             else if (box.Name == "dref") CleanPaths(file, box);
             else if (VideoFolders.Contains(box.Name)) CleanFolder(file, box, depth + 1);
@@ -378,7 +383,8 @@ class MediaFile : ScrubFile
     // Blank what an invisible track recorded, which is stored among the video data
     void BlankSamples(Stream file, Box track)
     {
-        AddFound(TextTracks.Contains(TrackKind(file, track)) ? "Subtitles that record the location" : "Invisible data track (can hold location and motion)");
+        string kindOfTrack = TrackKind(file, track);
+        AddFound(TextTracks.Contains(kindOfTrack) ? "Subtitles that record the location" : kindOfTrack == "tmcd" ? "Timecode (can hold a clip name and the time of recording)" : "Invisible data track (can hold location and motion)");
         if (inFragments) throw new InvalidDataException("This video has an invisible data track, stored in a way that can't be removed safely. Export it as a new video from a video editor, then open that here.");
         var samples = Samples(file, track);
         if (samples == null) throw new InvalidDataException("An invisible data track could not be read, so it can't be removed safely.");

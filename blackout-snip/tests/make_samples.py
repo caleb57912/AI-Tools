@@ -174,6 +174,9 @@ def media():
     data = data[:label + 4] + b"meta" + data[label + 8:]
     with open(path("clip.mov"), "wb") as file: file.write(data)
 
+    # Cameras and editors can add a track that holds the clip's name and the time of day
+    ffmpeg("-f", "lavfi", "-i", "testsrc=duration=1:size=160x120:rate=10", "-c:v", "libx264", "-timecode", "08:15:00:00", "-metadata:s:v", "reel_name=SECRET reel", path("timecode.mov"))
+
 
 # Name the kinds to make, or name none to make them all
 KINDS = {"pictures": pictures, "pdf": pdf, "word": word, "excel": excel, "powerpoint": powerpoint, "media": media}
