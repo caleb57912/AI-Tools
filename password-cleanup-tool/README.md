@@ -44,12 +44,22 @@ This tool reads the password lists your browsers can export and does the sorting
 
 ## 🔒 Is it safe?
 
-- **It works offline.** The app never sends your passwords anywhere.
+- **It works offline.** The app has no network features, so it never sends your passwords anywhere.
 - **It keeps nothing.** Only the lists you choose to save are written to your computer.
 - **Your original files are never changed.**
 - **The code is public.** Anyone can [read it](source/). The download is [built from it by GitHub](../.github/workflows/password-cleanup-tool.yml).
 
 Exported password files are plain text that anyone can open, so delete them when you're done. The [last step of the guide](how-to-use/#5-clean-up) covers this.
+
+## ✅ Check your download
+
+To make sure the app is exactly the one published here, open PowerShell in the folder you downloaded it to and run this:
+
+```powershell
+(Get-FileHash .\PasswordCleanupTool.exe).Hash
+```
+
+Compare the result with the SHA-256 at the bottom of the [version 2.0 release notes](https://github.com/caleb57912/AI-Tools/releases/tag/password-cleanup-tool-v2.0). Capital and small letters don't matter. If they don't match, delete the file and download it again from this page.
 
 ## ❓ Questions
 

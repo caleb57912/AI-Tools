@@ -2,17 +2,23 @@
 
 # 🤖 AI Tools
 
-**Free, simple tools I built with AI to solve everyday computer headaches.**
+**Free, offline Windows tools that keep private data, such as passwords and medical scans, on your own computer.**
 
-<img src="https://img.shields.io/badge/Tools-2_available-2EA043?style=for-the-badge">
-<img src="https://img.shields.io/badge/Built_with-Claude-D97757?style=for-the-badge&logo=claude&logoColor=white">
-<img src="https://img.shields.io/badge/Price-Free-0A7E8C?style=for-the-badge">
+<img src="https://img.shields.io/badge/Status-2_tools_ready-2EA043?style=for-the-badge" alt="Status: 2 tools ready">
+<img src="https://img.shields.io/badge/C%23-Windows_Forms-512BD4?style=for-the-badge" alt="Main tech: C# with Windows Forms">
+<img src="https://img.shields.io/badge/Focus-Privacy_%26_password_hygiene-0A7E8C?style=for-the-badge" alt="Focus: privacy and password hygiene">
+<img src="https://img.shields.io/badge/Built_with-Claude-D97757?style=for-the-badge&logo=claude&logoColor=white" alt="Built with Claude">
 
 </div>
 
 ---
 
-Pick a tool below. Each one has its own page that explains what it does, how to get it and how to use it. You don't need to know how to code.
+> ### 📖 Start here: [**Password Cleanup Tool →**](password-cleanup-tool/)
+> Find the passwords you reuse and get them into one clean list. Have medical scans to open instead? Go to the [**DICOM Viewer →**](dicom-viewer/)
+
+## 🎯 What it does
+
+These tools solve everyday computer problems without uploading anything. Each one has its own page that explains what it does, how to get it and how to use it. You don't need to know how to code, and there is nothing to install.
 
 ## 🔑 Password Cleanup Tool
 
@@ -53,18 +59,45 @@ It is not a certified medical device, so do not use it as the only basis for a d
 | Follow the steps with pictures | [**How to use it →**](dicom-viewer/how-to-use/) |
 | Read the code | [**Source code →**](dicom-viewer/source/) |
 
+## 🔒 Security notes
+
+- **Nothing is uploaded.** Neither app has any code that connects to the internet. An automated test also checks that DICOM Viewer opens no network connections.
+- **Your original files stay as they are.** The tools only write the files you choose to save. Saved password lists are plain text, so delete them when you're done.
+- **The apps are not code-signed.** Windows may show a warning the first time you open one.
+- **You can check your download.** Each app's SHA-256 hash, a fingerprint of the file, is published with it. Here is how for the [Password Cleanup Tool](password-cleanup-tool/#-check-your-download) and [DICOM Viewer](dicom-viewer/#-check-your-download).
+- **The builds are public.** GitHub builds each download from the code here, using [these steps](.github/workflows/). The outside action they use is pinned to an exact commit, so it can't change unnoticed.
+- **All sample data is made up.** No real passwords or patient scans are in this repo.
+
+## 🧰 Tech stack
+
+| Tool | Purpose |
+|---|---|
+| C# and Windows Forms | Both Windows apps |
+| .NET Framework | Runs the apps. No outside packages ship with them |
+| HTML and JavaScript | The browser version of the Password Cleanup Tool, in a single file |
+| GitHub Actions | Builds and checks each app when its code changes, and publishes the downloads |
+| Claude | Writes the code, as explained below |
+
 ## 💡 How these are made
 
 I bring the problem and make the design decisions. Claude, Anthropic's AI assistant, writes the code. All of it is here for anyone to read.
 
-## 🔗 My other work
+## 📁 Repository map
+
+| Folder | What's inside |
+|---|---|
+| [`password-cleanup-tool/`](password-cleanup-tool/) | The tool's page, [picture guide](password-cleanup-tool/how-to-use/), [browser version](password-cleanup-tool/browser-version/) and [source code](password-cleanup-tool/source/) |
+| [`dicom-viewer/`](dicom-viewer/) | The tool's page, [picture guide](dicom-viewer/how-to-use/), [source code](dicom-viewer/source/) and [automated tests](dicom-viewer/tests/) |
+| [`.github/workflows/`](.github/workflows/) | The build, check and release steps for each tool |
+
+## 🔗 Related work
 
 | Repo | Focus |
 |---|---|
-| [SOC-Homelab](https://github.com/caleb57912/SOC-Homelab) | Detect and respond: a SOC segment defending my home network |
-| [Threat-Triages](https://github.com/caleb57912/Threat-Triages) | Real EDR and email alert triages from IT operations work |
-| [Coding-Projects](https://github.com/caleb57912/Coding-Projects) | The code I write to get better at programming |
-| [AWS-Migration-Design](https://github.com/caleb57912/AWS-Migration-Design) | Cloud architecture: a healthcare workload migration design |
+| [SOC-Homelab](https://github.com/caleb57912/SOC-Homelab) | Detect and respond: a SOC segment defending a real home network |
+| [Threat-Triages](https://github.com/caleb57912/Threat-Triages) | Real EDR, email and sign-in alert triages, sanitized, with runbooks |
+| [AWS-Migration-Design](https://github.com/caleb57912/AWS-Migration-Design) | Cloud security architecture: a HIPAA-aligned migration in Terraform |
+| [Coding-Projects](https://github.com/caleb57912/Coding-Projects) | Python security tooling, built from real tasks |
 
 ---
 

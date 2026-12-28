@@ -39,7 +39,7 @@ The app is saved to `bin\Release\net462\PasswordCleanupTool.exe`.
 
 ## 🚀 How a release is made
 
-GitHub builds the app and checks that it opens each time the code changes. Pushing a tag such as `password-cleanup-tool-v2.0` also publishes the download. The steps are in [this workflow](../../.github/workflows/password-cleanup-tool.yml).
+GitHub builds the app and checks that it opens each time the code changes. Pushing a tag such as `password-cleanup-tool-v2.0` also publishes the download, with the app's SHA-256 hash in the release notes. The steps are in [this workflow](../../.github/workflows/password-cleanup-tool.yml).
 
 ---
 

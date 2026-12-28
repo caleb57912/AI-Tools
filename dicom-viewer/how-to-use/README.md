@@ -2,11 +2,15 @@
 
 # 📖 How to use DICOM Viewer
 
+**Three steps, from a disc or folder of scans to images you can read and measure.**
+
 [← DICOM Viewer](../README.md)
 
 </div>
 
 ---
+
+**Before you start:** [download the app](https://github.com/caleb57912/AI-Tools/releases/download/dicom-viewer-v1.4.0/DicomViewer.exe) and open it. There is nothing to install. Windows may show a warning because the app isn't code-signed.
 
 ## Start with a practice scan
 
@@ -74,6 +78,6 @@ Use the **Save** menu to copy the view, save it as a picture, save every key ima
 
 <div align="center">
 
-[← DICOM Viewer](../README.md) · [All tools](../../README.md)
+[← DICOM Viewer](../README.md) · [Source code](../source/) · [All tools](../../README.md)
 
 </div>

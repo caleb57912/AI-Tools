@@ -22,7 +22,7 @@
 4. Click **Delete duplicate rows** or **Find reused and compromised passwords**. The clean list goes to your downloads folder.
 5. Delete the exports and the clean list when you're done, because they show your passwords in plain text.
 
-It works offline. The page is set up so that it can't send anything to the internet.
+It works offline. The page has no code that sends anything, and its built-in security policy tells your browser to block outside connections.
 
 ## ⚖️ Which version should I use?
 

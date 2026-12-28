@@ -4,6 +4,8 @@
 
 **For anyone who wants to read, check or build DICOM Viewer. To just use it, go to the [tool's page](../README.md).**
 
+[← DICOM Viewer](../README.md)
+
 </div>
 
 ---
@@ -47,6 +49,10 @@ The practice scans are computed by [`PracticeScans.cs`](../tests/PracticeScans.c
 To run one part, add its name: `opening`, `images`, `damaged` or `windows`.
 
 The tests make their own scans, and the window tests run on a hidden desktop. The JPEG 2000 test images in `tests/jpeg2000.zip` are computer-made pictures compressed with [OpenJPEG](https://github.com/uclouvain/openjpeg), to check that this app reads the same pixels.
+
+## 🚀 How a release is made
+
+GitHub builds the app and runs every test each time the code changes. Pushing a tag such as `dicom-viewer-v1.4.0` also publishes the download with its SHA-256 hashes. The steps are in [this workflow](../../.github/workflows/dicom-viewer.yml).
 
 ---
 

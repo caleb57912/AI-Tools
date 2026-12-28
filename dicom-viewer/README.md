@@ -46,11 +46,20 @@ Scans arrive on a CD or as a folder of files that Windows can't show. Drop them 
 | 📄 **Reports** | Opens reports and PDFs stored as DICOM files |
 | 📤 **Save and print** | Copy a view, save it or all key images as pictures, or print. Names can be hidden first |
 
+## 🚀 How it works
+
+1. **Drag** your files, folder or zip file into the app.
+2. **Read** the images, measure them and compare them with older scans.
+3. **Save** your measurements or pictures if you want to keep them.
+
+[**Follow the full steps with pictures →**](how-to-use/)
+
 ## 🔒 Is it safe?
 
 - **Your scans never change.** The app only writes a file when you choose to save one.
 - **Saved measurements hold no patient name**, but do hold image numbers and any notes you typed. Treat the file like the scans.
-- **It works offline.** The app has no network features.
+- **It works offline.** The app has no network features, so it never sends your scans anywhere.
+- **The code is public.** Anyone can [read it](source/). The download is [built from it by GitHub](../.github/workflows/dicom-viewer.yml).
 - **It has no password.** Your scans are as protected as the place you keep them, so use a Windows sign-in and BitLocker.
 - **Saved pictures show the patient's name** unless you turn on **View → Hide patient names**. That can't remove names that are part of the image, which is common on ultrasound.
 
