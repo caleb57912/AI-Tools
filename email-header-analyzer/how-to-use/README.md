@@ -44,9 +44,9 @@ Click **Delivery path** to see every server the email passed through, oldest fir
 
 ### 🌍 Who owns the servers
 
-Click **Look up IPs** to see the country, owner and abuse contact for each address your mail provider can vouch for. Addresses the sender could have made up are left out. This is the only step that uses the internet. It sends only public IP addresses to [RIPEstat](https://stat.ripe.net/). RIPEstat also sees your own internet address, and the owner of an address may be able to tell that someone looked it up, but not who.
+Click **Look up IPs** to see the country, owner and abuse contact for each address your mail provider can vouch for. Addresses the sender could have made up are left out. This is the only step that uses the internet. It sends only public IP addresses to [RIPEstat](https://stat.ripe.net/). RIPEstat also sees your own internet address.
 
-The owner of an address may be able to tell that someone looked it up, but not who.
+The owner of an address may be able to tell that someone looked it up. If a sender used a different address for each person, that can show it was you.
 
 Locations are estimates, and they show where the server is, not the person. Don't block an address marked "shared". Many honest senders use it too.
 

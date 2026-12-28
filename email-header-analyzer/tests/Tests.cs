@@ -359,6 +359,11 @@ X-Forefront-Antispam-Report: CIP:100.24.129.5;CTRY:US;SCL:-1;SFV:SKN;H:ipw.inkyp
                 && check.Findings.Where(f => (f.Check == "SPF" || f.Check == "DKIM") && f.Result == "fail").All(f => f.Level == Level.Warn));
         }
         Is("A believed DKIM match still explains an SPF fail", at("spf=fail smtp.mailfrom=evil.example; dkim=pass header.d=example.com") == Level.Pass);
+        foreach (var from in new[] { "<a@example.com> <>", "<>", "Bank <billing>" })
+        {
+            check = SenderCheck.Run("Authentication-Results: mx.corp.example; dmarc=pass header.from=example.com\n" + stranger + System.Text.RegularExpressions.Regex.Replace(body, "(?m)^From: .*$", "From: " + from));
+            Is("A From line without a readable address never passes: " + from, check.Verdict != Level.Pass && !check.Findings.Any(f => f.Level == Level.Pass));
+        }
         Is("The same results without tricks still pass", at("spf=pass (ok) smtp.mailfrom=\"a b\"@example.com") == Level.Pass);
 
         // Yahoo's and iCloud's layouts, rebuilt with made-up names

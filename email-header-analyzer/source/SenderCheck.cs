@@ -139,6 +139,7 @@ class SenderCheck
         }
         var from = senders[0];
         fromDomain = from.Domain;
+        if (fromDomain == "") Add(Level.Warn, "From address", "Not readable", "The From line is broken, so this app can't tell which address was checked. Your mail app may show a different one.");
         FromText = (from.Name == "" ? "" : from.Name + " ") + "<" + from.Address + ">";
 
         if (headers.Count > 1) Add(Level.Fail, "From address", headers.Count + " From headers", "A real email has one. Extra ones are used to show you a different sender than the one that was checked: " + string.Join(", ", senders.Select(s => s.Address)) + ".");
@@ -459,7 +460,7 @@ class SenderCheck
 
         // After a relay, a pass can be about the relay instead of the server the email started at
         bool aboutRelay = relay != null && story != "";
-        var good = believed && !aboutRelay ? Level.Pass : Level.Info;
+        var good = believed && !aboutRelay && fromDomain != "" ? Level.Pass : Level.Info;
 
         // A matching pass proves the sender only when it is believed and is about the server the email started at
         bool proven = matched && good == Level.Pass;
@@ -477,7 +478,7 @@ class SenderCheck
             Add(Level.Fail, "DMARC", "Checked a different address", "The provider checked " + about + ", but the email shows " + fromDomain + ".");
             proven = matched = false;
         }
-        else if (dmarc?.Result == "pass") Add(good, "DMARC", "pass", aboutRelay ? "This pass was recorded after a Microsoft 365 relay, so it doesn't prove the email came from " + fromDomain + ". See the First server row." : believed ? "The email really came from " + fromDomain + ". This proves the domain, not that the person or message is honest." : "This result says the email came from " + fromDomain + ", but it isn't confirmed.");
+        else if (dmarc?.Result == "pass") Add(good, "DMARC", "pass", fromDomain == "" ? "A pass was recorded" + (about == "" ? "" : " for " + about) + ", but the From line can't be read, so compare it with the address your mail app shows." : aboutRelay ? "This pass was recorded after a Microsoft 365 relay, so it doesn't prove the email came from " + fromDomain + ". See the First server row." : believed ? "The email really came from " + fromDomain + ". This proves the domain, not that the person or message is honest." : "This result says the email came from " + fromDomain + ", but it isn't confirmed.");
         else if (dmarc?.Result == "fail" && overruled)
             Add(Level.Warn, "DMARC", "fail, overruled by Microsoft", "The email didn't prove it came from " + fromDomain + ", but Microsoft 365 let it through (compauth=" + compauth.Result + ", reason " + (compauth.Get("reason") == "" ? "not given" : compauth.Get("reason")) + "). This happens when mail passes through another filter first.");
         else if (dmarc?.Result == "fail")
