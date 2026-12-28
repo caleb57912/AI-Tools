@@ -10,7 +10,7 @@
 
 ---
 
-**Before you start:** open `BlackoutSnip.exe`. There is nothing to install. Windows may show a warning because the app isn't code-signed.
+**Before you start:** [download the app](https://github.com/caleb57912/AI-Tools/releases/download/blackout-snip-v2.1/BlackoutSnip.exe) and open it. There is nothing to install. Windows may show a warning because the app isn't code-signed.
 
 ## 1. Add your files
 

@@ -4,7 +4,7 @@
 
 **Free, simple tools I built with AI to solve everyday computer headaches.**
 
-<img src="https://img.shields.io/badge/Tools-3_available-2EA043?style=for-the-badge">
+<img src="https://img.shields.io/badge/Tools-4_available-2EA043?style=for-the-badge">
 <img src="https://img.shields.io/badge/Built_with-Claude-D97757?style=for-the-badge&logo=claude&logoColor=white">
 <img src="https://img.shields.io/badge/Price-Free-0A7E8C?style=for-the-badge">
 
@@ -45,6 +45,7 @@ Pick a tool below. Each one has its own page that explains what it does, how to 
 | I want to... | Go to |
 |---|---|
 | See what it does | [**Blackout Snip →**](blackout-snip/) |
+| Get it for Windows | [**⬇️ Download the app**](https://github.com/caleb57912/AI-Tools/releases/download/blackout-snip-v2.1/BlackoutSnip.exe) |
 | Follow the steps with pictures | [**How to use it →**](blackout-snip/how-to-use/) |
 | Read the code | [**Source code →**](blackout-snip/source/) |
 

@@ -6,6 +6,8 @@
 
 **Removes the hidden details from a file before you share it, and blacks out what you mark for good.**
 
+[<img src="https://img.shields.io/badge/⬇_Download_for_Windows-2EA043?style=for-the-badge" alt="Download for Windows" height="40">](https://github.com/caleb57912/AI-Tools/releases/download/blackout-snip-v2.1/BlackoutSnip.exe)
+
 Free · Nothing to install · Works offline
 
 [How to use it](how-to-use/) · [Source code](source/) · [← All tools](../README.md)
@@ -48,7 +50,7 @@ This app shows what it finds and saves a clean copy. Your original file is never
 - **It keeps nothing.** It only writes the files you choose to save.
 - **Every copy is checked.** The app opens each clean copy again and looks for leftovers. If it finds any, the copy is thrown away and you are told.
 - **It tells you what it can't clean.** Those points are listed under **Check these yourself**, so read them before you share.
-- **The code is public.** Anyone can [read it](source/).
+- **The code is public.** Anyone can [read it](source/). The download is [built from it by GitHub](../.github/workflows/blackout-snip.yml).
 
 ## 🚧 What it can't do
 
