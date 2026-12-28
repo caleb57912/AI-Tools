@@ -254,7 +254,7 @@ class OfficeFile : ScrubFile
             // Comment markers, hidden text and links to custom data
             RemoveAll(root, e => e.Name.Namespace == W && (e.Name.LocalName == "commentRangeStart" || e.Name.LocalName == "commentRangeEnd" || e.Name.LocalName == "commentReference"));
             RemoveAll(root, e => e.Name.LocalName == "dataBinding" || e.Name == W + "printerSettings");
-            if (RemoveAll(root, e => e.Name == W + "r" && e.Elements(W + "rPr").Elements(W + "vanish").Any(IsOn)) > 0) AddFound("Hidden text");
+            if (RemoveAll(root, e => (e.Name == W + "r" || e.Name == M + "r") && e.Elements(W + "rPr").Elements(W + "vanish").Any(IsOn)) > 0) AddFound("Hidden text");
             if (name.EndsWith("/styles.xml", StringComparison.OrdinalIgnoreCase) && root.Descendants(W + "vanish").Any(IsOn)) AddWarning("A text style in this document hides its text. Turn on the paragraph mark (\u00B6) in Word to look for hidden text.");
 
             // Editing session numbers can show which parts were written together
@@ -554,13 +554,13 @@ class OfficeFile : ScrubFile
             // The older drawing format, and Word tables, keep descriptions of their own
             if (RemoveAttributes(root, a => a.Parent.Name.NamespaceName == "urn:schemas-microsoft-com:vml" && (a.Name == "alt" || a.Name == "title" || a.Name.NamespaceName == "urn:schemas-microsoft-com:office:office" && a.Name.LocalName == "title") && a.Value != "") +
                 RemoveAll(root, e => e.Name == W + "tblCaption" || e.Name == W + "tblDescription") > 0) AddFound("Picture descriptions (alt text)");
-            foreach (var run in root.Descendants(A + "r").Where(run => run.Elements(A + "rPr").Elements(A + "highlight").Elements().Any(IsBlackColor) ||
+            foreach (var run in root.Descendants().Where(e => e.Name == A + "r" || e.Name == M + "r").Where(run => run.Elements(A + "rPr").Elements(A + "highlight").Elements().Any(IsBlackColor) ||
                 run.Ancestors(A + "tc").Take(1).Elements(A + "tcPr").Elements(A + "solidFill").Elements().Any(IsBlackColor)).ToList())
             {
                 // Light text on black was meant to be read
                 var ink = run.Elements(A + "rPr").Elements(A + "solidFill").Elements().FirstOrDefault();
                 if (ink != null && !IsBlackColor(ink) || ink == null && (swapped || IsStyledCell(run.Ancestors(A + "tc").FirstOrDefault()))) { AddWarning("Some light text sits on a black background. It was kept, because it looks readable."); continue; }
-                Redact(run.Elements(A + "t"));
+                Redact(run.Elements().Where(IsText));
                 RemoveAll(run, e => e.Name.LocalName == "hlinkClick" || e.Name.LocalName == "hlinkMouseOver");
             }
 
