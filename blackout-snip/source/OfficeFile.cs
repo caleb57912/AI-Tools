@@ -33,7 +33,7 @@ class OfficeFile : ScrubFile
         @"|^xl/(workbook\d*|styles|sharedStrings|metadata)\.xml$|^xl/(worksheets|chartsheets|tables|richData)/|^ppt/(presentation\d*|presProps|viewProps|tableStyles|changesInfos/.*|revisionInfo)\.xml$|^ppt/(slides|slideLayouts|slideMasters|notesSlides|notesMasters|handoutMasters)/";
 
     // Parts that are fetched by number, so one that is no longer mentioned is a leftover
-    const string Mentioned = "/(image|hyperlink|chart|chartEx|media|video|audio|oleObject|package|diagramData|diagramLayout|diagramQuickStyle|diagramColors)$";
+    const string Mentioned = "/(image|hyperlink|chart|chartEx|media|video|audio|oleObject|package|diagramData|diagramLayout|diagramQuickStyle|diagramColors|hdphoto)$";
 
     // The kind each main part is given, because a file with macros or a template needs the plain kind once it is saved as .docx, .xlsx or .pptx
     static readonly Dictionary<string, string> PlainKinds = new Dictionary<string, string>
@@ -331,6 +331,7 @@ class OfficeFile : ScrubFile
 
         // Find cell styles that put dark text on a black background
         var covered = new HashSet<string>();
+        var readable = new HashSet<string>();
         if (documents.ContainsKey("xl/styles.xml"))
         {
             var styles = documents["xl/styles.xml"].Root;
@@ -341,6 +342,7 @@ class OfficeFile : ScrubFile
             {
                 int fill = (int?)style.Attribute("fillId") ?? 0, font = (int?)style.Attribute("fontId") ?? 0;
                 if (fill < fills.Count && fills[fill] && font < fonts.Count && fonts[font]) covered.Add(number.ToString());
+                else if (fill < fills.Count && fills[fill]) readable.Add(number.ToString());
                 number++;
             }
         }
@@ -369,6 +371,7 @@ class OfficeFile : ScrubFile
             var emptied = new HashSet<string>();
             foreach (var cell in sheet.Descendants(X + "c").ToList())
             {
+                if (cell.HasElements && readable.Contains((string)cell.Attribute("s") ?? "0")) AddWarning("Some cells have a black background and text in another color. They were kept, because they may be readable. Empty them in Excel if they were meant to be hidden.");
                 if (cell.HasElements && unseen.Contains((string)cell.Attribute("s") ?? "0")) AddWarning("Some cells hide their value with white text or a hidden number format. They are still in the file.");
                 if (covered.Contains((string)cell.Attribute("s") ?? "0") && cell.HasElements)
                 {
@@ -419,7 +422,7 @@ class OfficeFile : ScrubFile
     {
         if (color == null) return false;
         string rgb = (string)color.Attribute("rgb"), theme = (string)color.Attribute("theme"), indexed = (string)color.Attribute("indexed");
-        return color.Attribute("tint") == null && (rgb != null && rgb.Length == 8 && IsDark(rgb.Substring(2)) || theme == blackTheme || indexed == "8" || indexed == "0" || indexed == "64");
+        return color.Attribute("tint") == null && (rgb != null && rgb.Length == 8 && IsDark(rgb.Substring(2)) || theme == blackTheme || IsYes(color.Attribute("auto")) || indexed == "8" || indexed == "0" || indexed == "64");
     }
 
     // ---------- PowerPoint ----------
@@ -435,16 +438,8 @@ class OfficeFile : ScrubFile
         foreach (string name in documents.Keys.Where(name => name.StartsWith("ppt/", StringComparison.OrdinalIgnoreCase) && !name.EndsWith(".rels")).ToList())
         {
             var root = documents[name].Root;
-            foreach (var pointer in root.Descendants().Where(e => e.Name.LocalName == "commentRel").ToList())
-            {
-                // Newer comments leave a pointer on the slide, inside a box made for it
-                var box = pointer.Parent;
-                pointer.Remove();
-                if (box.HasElements || box.Parent == null) continue;
-                var boxes = box.Parent;
-                box.Remove();
-                if (!boxes.HasElements) boxes.Remove();
-            }
+            // Newer comments leave a pointer on the slide
+            foreach (var pointer in root.Descendants().Where(e => e.Name.LocalName == "commentRel").ToList()) RemoveWithBox(pointer);
             RemoveAll(root, e => e.Name.LocalName == "custDataLst" || e.Name.LocalName == "modifyVerifier");
             if (Regex.IsMatch(name, "^ppt/slides/", RegexOptions.IgnoreCase) && root.Attribute("show") != null && !IsYes(root.Attribute("show"))) AddWarning("Slide file " + Path.GetFileNameWithoutExtension(name) + " is hidden but still in the file. Delete it in PowerPoint if it's private.");
             if (Regex.IsMatch(name, "^ppt/slides/", RegexOptions.IgnoreCase) && slideWidth > 0 && root.Elements(P + "cSld").Elements(P + "spTree").Elements().Any(shape =>
@@ -479,10 +474,11 @@ class OfficeFile : ScrubFile
                 if (shape.Attribute("name") != null) shape.SetAttributeValue("name", "Item " + (string)shape.Attribute("id"));
                 if (IsYes(shape.Attribute("hidden"))) AddWarning("A picture or shape is hidden but still in the file.");
             }
-            foreach (var run in root.Descendants(A + "r").Where(run => run.Elements(A + "rPr").Elements(A + "highlight").Elements().Any(IsBlackColor)).ToList())
+            foreach (var run in root.Descendants(A + "r").Where(run => run.Elements(A + "rPr").Elements(A + "highlight").Elements().Any(IsBlackColor) ||
+                run.Ancestors(A + "tc").Take(1).Elements(A + "tcPr").Elements(A + "solidFill").Elements().Any(IsBlackColor)).ToList())
             {
                 // Light text on black was meant to be read
-                var ink = run.Element(A + "rPr").Elements(A + "solidFill").Elements().FirstOrDefault();
+                var ink = run.Elements(A + "rPr").Elements(A + "solidFill").Elements().FirstOrDefault();
                 if (ink != null && !IsBlackColor(ink)) { AddWarning("Some light text sits on a black background. It was kept, because it looks readable."); continue; }
                 Redact(run.Elements(A + "t"));
                 RemoveAll(run, e => e.Name.LocalName == "hlinkClick" || e.Name.LocalName == "hlinkMouseOver");
@@ -506,6 +502,13 @@ class OfficeFile : ScrubFile
     // Office keeps the whole picture when you crop it. Cut the picture itself.
     void CropPictures()
     {
+        // Effects and removed backgrounds leave a full copy of the original picture behind. The picture on the page already has the effect.
+        foreach (var copy in documents.Values.SelectMany(document => document.Descendants()).Where(e => e.Name.LocalName == "imgProps").ToList())
+        {
+            RemoveWithBox(copy);
+            AddFound("Original pictures kept behind effects or removed backgrounds");
+        }
+
         var places = new List<Tuple<string, XElement, string>>();
         foreach (string name in documents.Keys.Where(name => !name.EndsWith(".rels")).ToList())
             foreach (var blip in documents[name].Descendants(A + "blip"))
@@ -526,13 +529,7 @@ class OfficeFile : ScrubFile
                 return kept;
             });
             // Office shows the SVG version of a picture when there is one, and that one can't be cut. Keep only the version that was.
-            foreach (var version in cuts[0].Parent.Elements(A + "blip").Descendants().Where(e => e.Name.LocalName == "svgBlip").ToList())
-            {
-                var extra = version.Parent;
-                var extras = extra.Parent;
-                extra.Remove();
-                if (!extras.HasElements) extras.Remove();
-            }
+            foreach (var version in cuts[0].Parent.Elements(A + "blip").Descendants().Where(e => e.Name.LocalName == "svgBlip").ToList()) RemoveWithBox(version);
             cuts[0].RemoveAttributes();
             AddFound("Cropped-off parts of pictures");
         }
@@ -587,6 +584,17 @@ class OfficeFile : ScrubFile
     void Redact(IEnumerable<XElement> texts)
     {
         foreach (var text in texts.Where(e => e.Value.Trim() != "" && e.Value != Replacement).ToList()) { text.Value = Replacement; AddFound("Text hidden under black highlighting, now replaced with blocks"); }
+    }
+
+    // Newer features sit in a box inside a list of boxes. Take those away too once they are empty.
+    static void RemoveWithBox(XElement element)
+    {
+        var box = element.Parent;
+        element.Remove();
+        if (box.HasElements || box.Name.LocalName != "ext") return;
+        var boxes = box.Parent;
+        box.Remove();
+        if (boxes != null && !boxes.HasElements) boxes.Remove();
     }
 
     static int RemoveAll(XElement root, Func<XElement, bool> match)
@@ -653,6 +661,7 @@ class OfficeFile : ScrubFile
                 if (target != null && !parts.ContainsKey(target)) link.Remove();
                 if (target == null && Regex.IsMatch((string)link.Attribute("Target") ?? "", @"^file:|^[a-z]:\\|^\\\\", RegexOptions.IgnoreCase)) AddWarning("It links to a file on a computer or network: " + (string)link.Attribute("Target"));
                 else if (target == null && !((string)link.Attribute("Type") ?? "").EndsWith("/hyperlink") && Regex.IsMatch((string)link.Attribute("Target") ?? "", "^https?:", RegexOptions.IgnoreCase)) AddWarning("It loads something from the internet each time it is opened, which can tell the owner that you or someone else opened it: " + (string)link.Attribute("Target"));
+                else if (target == null && Regex.IsMatch((string)link.Attribute("Target") ?? "", "^(?!#)(?![a-z][a-z0-9+.-]*:).", RegexOptions.IgnoreCase)) AddWarning("It links to a file on a computer or network: " + (string)link.Attribute("Target"));
                 else if (target == null) AddSite((string)link.Attribute("Target") ?? "");
             }
         }

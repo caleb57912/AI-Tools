@@ -224,12 +224,13 @@ static class Tests
         string drawing = string.Format(Blip, "rId98").Replace("/>", "><a:extLst><a:ext uri=\"x\"><v:svgBlip xmlns:v=\"http://schemas.microsoft.com/office/drawing/2016/SVG/main\" r:embed=\"rId97\"/></a:ext></a:extLst></a:blip>");
         result = Clean(".docx", EditZip(word, new Dictionary<string, Func<string, string>>
         {
-            { "word/document.xml", body("<w:p><w:r><w:drawing>" + string.Format(crop, string.Format(Blip, "rId99")) + "</w:drawing></w:r><w:r><w:drawing>" + string.Format(crop, drawing) + "</w:drawing></w:r><w:r><w:rPr><w:vanish/></w:rPr><w:footnoteReference w:id=\"5\"/></w:r><w:r><w:footnoteReference w:id=\"6\"/></w:r></w:p>") },
-            { "word/_rels/document.xml.rels", relations(relation("rId99", "image", "media/sideways.jpg") + relation("rId98", "image", "media/drawing.png") + relation("rId97", "image", "media/drawing.svg") + relation("rId95", "footnotes", "footnotes.xml")) },
+            { "word/document.xml", body("<w:p><w:r><w:drawing>" + string.Format(crop, string.Format(Blip, "rId99").Replace("/>", "><a:extLst><a:ext uri=\"y\"><e:imgProps xmlns:e=\"http://schemas.microsoft.com/office/drawing/2010/main\"><e:imgLayer r:embed=\"rId94\"/></e:imgProps></a:ext></a:extLst></a:blip>")) + "</w:drawing></w:r><w:r><w:drawing>" + string.Format(crop, drawing) + "</w:drawing></w:r><w:r><w:rPr><w:vanish/></w:rPr><w:footnoteReference w:id=\"5\"/></w:r><w:r><w:footnoteReference w:id=\"6\"/></w:r><w:hyperlink xmlns:r=\"" + Links + "\" r:id=\"rId93\"><w:r><w:t>plan</w:t></w:r></w:hyperlink></w:p>") },
+            { "word/_rels/document.xml.rels", relations(relation("rId99", "image", "media/sideways.jpg") + relation("rId98", "image", "media/drawing.png") + relation("rId97", "image", "media/drawing.svg") + relation("rId94", "hdphoto", "media/original.wdp") + relation("rId93", "hyperlink", "Clients/plan.docx") + relation("rId95", "footnotes", "footnotes.xml")) },
             { "[Content_Types].xml", text => Before(text, "</Types>", "<Default Extension=\"svg\" ContentType=\"image/svg+xml\"/>") }
-        }, new Dictionary<string, byte[]> { { "word/media/sideways.jpg", File.ReadAllBytes(Path.Combine(folder, "photo.jpg")) }, { "word/media/drawing.png", picture }, { "word/media/drawing.svg", Encoding.ASCII.GetBytes("<svg>SECRET</svg>") },
+        }, new Dictionary<string, byte[]> { { "word/media/sideways.jpg", File.ReadAllBytes(Path.Combine(folder, "photo.jpg")) }, { "word/media/drawing.png", picture }, { "word/media/original.wdp", Encoding.ASCII.GetBytes("SECRET original") }, { "word/media/drawing.svg", Encoding.ASCII.GetBytes("<svg>SECRET</svg>") },
             { "word/footnotes.xml", Encoding.ASCII.GetBytes("<w:footnotes xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><w:footnote w:type=\"separator\" w:id=\"-1\"/><w:footnote w:id=\"5\"><w:p><w:r><w:t>SECRET note</w:t></w:r></w:p></w:footnote><w:footnote w:id=\"6\"><w:p><w:r><w:t>KEEP note</w:t></w:r></w:p></w:footnote></w:footnotes>") } }));
         Check("Word: the footnote of hidden text is gone, and others stay " + result.Problem, result.Problem == "" && !result.Text.Contains("SECRET note") && result.Text.Contains("KEEP note") && result.Text.Contains("separator"));
+        Check("Word: the original kept behind a picture effect is gone, and a link to a nearby file is pointed out", result.Problem == "" && !result.Text.Contains("original.wdp") && !result.Text.Contains("imgProps") && result.Warnings.Contains("Clients/plan.docx"));
         Check("Word: the full version of a cropped drawing is gone", result.Problem == "" && !result.Text.Contains("drawing.svg") && !result.Text.Contains("svgBlip"));
         if (result.Problem == "") using (var sideways = new Bitmap(new MemoryStream(Part(result.Data, "word/media/sideways.jpg")))) Check("Word: a sideways photo isn't turned, and the right half is cut off", sideways.Width == 100 && sideways.Height == 100 && sideways.GetPixel(50, 50).R > 200);
 
@@ -276,14 +277,20 @@ static class Tests
         }));
         Check("Excel: values hidden by their number format are pointed out", result.Warnings.Contains("hidden number format"));
 
+        result = Clean(".xlsx", EditZip(excel, new Dictionary<string, Func<string, string>> { { "xl/styles.xml", text => System.Text.RegularExpressions.Regex.Replace(text, "<color [^>]*/>", "<color auto=\"1\"/>") } }));
+        Check("Excel: a black cell with automatic text color is emptied", result.Problem == "" && !result.Text.Contains(Secret));
+        result = Clean(".xlsx", EditZip(excel, new Dictionary<string, Func<string, string>> { { "xl/styles.xml", text => System.Text.RegularExpressions.Regex.Replace(text, "<color [^>]*/>", "<color rgb=\"FF99CCFF\"/>") } }));
+        Check("Excel: a black cell with light text is kept and pointed out", result.Text.Contains("SECRET covered") && result.Warnings.Contains("black background and text"));
+
         // PowerPoint: black and readable highlights, and something outside the slide
         Func<string, string, string> run = (ink, words) => "<a:r><a:rPr>" + ink + "<a:highlight><a:srgbClr val=\"000000\"/></a:highlight><a:hlinkClick xmlns:r=\"" + Links + "\" r:id=\"rId98\" tooltip=\"" + words + "\"/></a:rPr><a:t>" + words + "</a:t></a:r>";
         result = Clean(".pptx", EditZip(slides, new Dictionary<string, Func<string, string>>
         {
-            { "ppt/slides/slide1.xml", text => Before(Before(text, "</p:sld>", "<p:extLst><p:ext uri=\"x\"><c:commentRel xmlns:c=\"http://schemas.microsoft.com/office/powerpoint/2018/8/main\" xmlns:r=\"" + Links + "\" r:id=\"rId97\"/></p:ext></p:extLst>"), "</p:spTree>", "<p:sp><p:nvSpPr><p:cNvPr id=\"90\" name=\"x\"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x=\"-5000000\" y=\"0\"/><a:ext cx=\"1000\" cy=\"1000\"/></a:xfrm></p:spPr><p:txBody><a:bodyPr/><a:p>" + run("", "SECRET words") + run("<a:solidFill><a:srgbClr val=\"FFFFFF\"/></a:solidFill>", "KEEP white") + "</a:p></p:txBody></p:sp>") },
+            { "ppt/slides/slide1.xml", text => Before(Before(text, "</p:sld>", "<p:extLst><p:ext uri=\"x\"><c:commentRel xmlns:c=\"http://schemas.microsoft.com/office/powerpoint/2018/8/main\" xmlns:r=\"" + Links + "\" r:id=\"rId97\"/></p:ext></p:extLst>"), "</p:spTree>", "<p:sp><p:nvSpPr><p:cNvPr id=\"90\" name=\"x\"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x=\"-5000000\" y=\"0\"/><a:ext cx=\"1000\" cy=\"1000\"/></a:xfrm></p:spPr><p:txBody><a:bodyPr/><a:p>" + run("", "SECRET words") + run("<a:solidFill><a:srgbClr val=\"FFFFFF\"/></a:solidFill>", "KEEP white") + "</a:p></p:txBody></p:sp>" +
+                "<p:graphicFrame><a:tbl><a:tr><a:tc><a:txBody><a:p><a:r><a:t>SECRET cell</a:t></a:r></a:p></a:txBody><a:tcPr><a:solidFill><a:srgbClr val=\"000000\"/></a:solidFill></a:tcPr></a:tc><a:tc><a:txBody><a:p><a:r><a:t>KEEP cell</a:t></a:r></a:p></a:txBody><a:tcPr/></a:tc></a:tr></a:tbl></p:graphicFrame>") },
             { "ppt/slides/_rels/slide1.xml.rels", relations(relation("rId98", "hyperlink", "https://keep.example/")) }
         }));
-        Check("PowerPoint: text under black is gone, light text on black is kept " + result.Problem, result.Problem == "" && !result.Text.Contains(Secret) && result.Text.Contains("KEEP white"));
+        Check("PowerPoint: text under black is gone, light text on black is kept " + result.Problem, result.Problem == "" && !result.Text.Contains(Secret) && result.Text.Contains("KEEP white") && result.Text.Contains("KEEP cell"));
         Check("PowerPoint: the pointer to a removed comment is gone", result.Problem == "" && !PartText(result.Data, "ppt/slides/slide1.xml").Contains("commentRel"));
         Check("PowerPoint: something outside the slide is pointed out", result.Warnings.Contains("outside the slide"));
         Check("PowerPoint: an ordinary slide isn't", !Clean(".pptx", slides).Warnings.Contains("outside the slide"));
@@ -318,6 +325,10 @@ static class Tests
         BigEndian(located, movie, located.Length - movie);
         result = Clean(".mov", located);
         Check("Video: a location part this tool doesn't know is gone " + result.Problem, result.Problem == "" && !result.Text.Contains(Secret) && result.Found.Contains("gps"));
+        // Songs: a tag that lies about its size, and two recordings joined into one
+        Check("MP3: a trick tag with no size is refused", Clean(".mp3", sound.Concat(Encoding.ASCII.GetBytes("APETAGEX")).Concat(new byte[24]).ToArray()).Problem.Contains("damaged"));
+        byte[] frame = new byte[] { 0xFF, 0xFB, 0x94, 0xC4 }.Concat(new byte[380]).ToArray(), other = Enumerable.Range(0, 20).SelectMany(i => frame).ToArray();
+        Check("MP3: a second recording in another format is kept", Clean(".mp3", sound.Concat(other).ToArray()).Data.SequenceEqual(sound.Concat(other)));
         byte[] trimmed = (byte[])video.Clone();
         int edits = IndexOf(trimmed, "elst") + 4, length = Encoding.GetEncoding(28591).GetString(trimmed).IndexOf("mdhd", StringComparison.Ordinal) + 4;
         BigEndian(trimmed, length + 16, 30 * (int)Big(trimmed, length + 12));
@@ -334,6 +345,9 @@ static class Tests
         Check("Video: ordinary video has no such records", !Clean(".mov", video).Found.Contains("between the sound"));
         byte[] titles = (byte[])video.Clone();
         Encoding.ASCII.GetBytes("sbtl").CopyTo(titles, IndexOf(titles, "mhlrmeta") + 4);
+        Encoding.ASCII.GetBytes("SECRET GPS at 3.14159").CopyTo(titles, Encoding.GetEncoding(28591).GetString(titles).IndexOf("SECRET location track", StringComparison.Ordinal));
+        Check("Video: subtitles that only mention GPS are kept", Clean(".mov", titles).Text.Contains("SECRET GPS at"));
+        sample.CopyTo(titles, Encoding.GetEncoding(28591).GetString(titles).IndexOf("SECRET GPS at", StringComparison.Ordinal));
         result = Clean(".mov", titles);
         Check("Video: subtitles are kept and pointed out", result.Text.Contains("SECRET location track") && result.Warnings.Contains("text track"));
         place.CopyTo(titles, Encoding.GetEncoding(28591).GetString(titles).IndexOf("SECRET location track", StringComparison.Ordinal));

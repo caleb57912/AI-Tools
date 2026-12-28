@@ -16,13 +16,16 @@ class MediaFile : ScrubFile
     static readonly string[] VideoTracks = { "vide", "soun", "tmcd", "text", "sbtl", "subt", "clcp" };
     static readonly string[] TextTracks = { "text", "sbtl", "subt", "clcp" };
 
-    // Text that looks like a position: the words drones use, or a number with at least four decimals. Read up to this many letters.
-    const string LocationText = @"\bGPS\b|latitude|longitude|\d{1,3}\.\d{4,}";
+    // Text that looks like a position: two numbers with at least three decimals, close together. Read up to this many letters of each piece.
+    const string LocationText = @"\d{1,3}\.\d{3,}\D{1,20}\d{1,3}\.\d{3,}";
     const int MostText = 1 << 20;
 
     // Real videos nest fewer than 10 folders
     const int DeepestFolder = 16;
     const int LargestNote = 1 << 20;
+
+    // MP3 frames in a row that prove the sound changed format
+    const int FramesToBelieve = 5;
 
     // Parts a player needs inside those folders. Anything else is blanked, such as the location some dashcams store.
     static readonly string[] VideoParts = { "mvhd", "iods", "mvex", "tkhd", "tref", "tapt", "load", "clip", "matt", "imap", "mdhd", "hdlr", "elng", "vmhd", "smhd", "nmhd", "sthd", "hmhd", "gmhd", "dref", "stsd", "stts", "ctts", "cslg", "stss", "stps", "stsc", "stsz", "stz2", "stco", "co64", "sdtp", "sbgp", "sgpd", "subs", "saiz", "saio", "stdp", "padb", "stsh", "elst", "mehd", "trex", "leva", "mfhd", "tfhd", "tfdt", "trun", "pssh", "senc", "ctab" };
@@ -153,7 +156,9 @@ class MediaFile : ScrubFile
                 var foot = ReadBytes(file, end - 32, 32);
                 if (Latin.GetString(foot, 0, 8) == "APETAGEX")
                 {
-                    end -= BitConverter.ToUInt32(foot, 12) + ((foot[23] & 0x80) != 0 ? 32 : 0);
+                    long size = BitConverter.ToUInt32(foot, 12);
+                    if (size < 32 || size > end - start) throw new InvalidDataException("The file is damaged.");
+                    end -= size + ((foot[23] & 0x80) != 0 ? 32 : 0);
                     AddFound("APE tags");
                     continue;
                 }
@@ -171,7 +176,19 @@ class MediaFile : ScrubFile
         {
             var head = ReadBytes(file, position, 4);
             int size = FrameSize(head), found = head[1] << 8 | head[2] & 0x0C;
-            bool good = size > 0 && position + size <= end && (kindOfSound < 0 || found == kindOfSound);
+            bool good = size > 0 && position + size <= end;
+
+            // Songs joined from different recordings change format partway. Only believe that when several frames in a row agree.
+            if (good && kindOfSound >= 0 && found != kindOfSound)
+            {
+                long at = position;
+                for (int i = 0; good && i < FramesToBelieve; i++)
+                {
+                    var frame = at + 4 <= end ? ReadBytes(file, at, 4) : new byte[4];
+                    good = FrameSize(frame) > 0 && (frame[1] << 8 | frame[2] & 0x0C) == found;
+                    at += FrameSize(frame);
+                }
+            }
 
             // When starting or finding the way back, the next frame has to fit too
             if (good && position != soundEnd && position + size + 4 <= end)
@@ -347,7 +364,7 @@ class MediaFile : ScrubFile
     // Blank what an invisible track recorded, which is stored among the video data
     void BlankSamples(Stream file, Box track)
     {
-        AddFound("Invisible data track (can hold location and motion)");
+        AddFound(TextTracks.Contains(TrackKind(file, track)) ? "Subtitles that record the location" : "Invisible data track (can hold location and motion)");
         if (inFragments) throw new InvalidDataException("This video has an invisible data track, stored in a way that can't be removed safely. Export it as a new video from a video editor, then open that here.");
         var samples = Samples(file, track);
         if (samples == null) throw new InvalidDataException("An invisible data track could not be read, so it can't be removed safely.");
@@ -400,9 +417,16 @@ class MediaFile : ScrubFile
     {
         if (!TextTracks.Contains(TrackKind(file, track))) return false;
         var samples = inFragments ? null : Samples(file, track);
-        var text = new StringBuilder();
-        if (samples != null) foreach (var piece in samples) if (text.Length < MostText) text.Append(Latin.GetString(ReadBytes(file, piece.Start, (int)Math.Min(piece.Length, MostText)))).Append(' ');
-        if (Regex.IsMatch(text.ToString(), LocationText, RegexOptions.IgnoreCase)) return true;
+        int places = 0, words = 0;
+        foreach (var piece in samples ?? new List<Piece>())
+        {
+            string text = Latin.GetString(ReadBytes(file, piece.Start, (int)Math.Min(piece.Length, MostText)));
+            if (Regex.IsMatch(text, LocationText)) places++;
+            else if (Regex.IsMatch(text, @"\w{2}")) words++;
+        }
+
+        // One mention of a place is ordinary speech. A log has one nearly every time.
+        if (places > words) return true;
         AddWarning("This video has a text track, such as subtitles or chapter names. It was kept, and it can hold private words or a location. Turn on subtitles in your player to read it.");
         return false;
     }
@@ -472,7 +496,7 @@ class MediaFile : ScrubFile
     }
 
     // Rebuild one unit of notes at the same size, with free-form notes swapped for the format's own filler. Returns null when it has none.
-    static byte[] WithoutNotes(byte[] unit, int header)
+    byte[] WithoutNotes(byte[] unit, int header)
     {
         // The format slips in a 3 after two zeros, which isn't part of the note
         var plain = new List<byte>();
@@ -495,7 +519,11 @@ class MediaFile : ScrubFile
 
             // Type 5 is anything a maker likes. Type 4 is too, except for the brightness details that HDR10+ screens use.
             bool brightness = type == 4 && size > 6 && plain[at] == 0xB5 && plain[at + 1] == 0 && plain[at + 2] == 0x3C && plain[at + 3] == 0 && plain[at + 4] == 1 && plain[at + 5] == 4;
-            if (type == 5 || type == 4 && !brightness) found = true;
+
+            // Closed captions are stored the same way, and people read those
+            bool captions = type == 4 && size > 7 && plain[at] == 0xB5 && plain[at + 1] == 0 && plain[at + 2] == 0x31 && plain[at + 3] == 'G' && plain[at + 4] == 'A' && plain[at + 5] == '9' && plain[at + 6] == '4' && plain[at + 7] == 3;
+            if (captions) AddWarning("This video has closed captions. They were kept, and can hold private words. Turn on captions in your player to read them.");
+            if (type == 5 || type == 4 && !brightness && !captions) found = true;
             else kept.AddRange(plain.GetRange(start, at + size - start));
             at += size;
         }
