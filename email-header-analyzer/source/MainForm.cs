@@ -5,6 +5,7 @@ using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
@@ -27,8 +28,11 @@ class ResultGrid : DataGridView
     protected override void OnCellFormatting(DataGridViewCellFormattingEventArgs e)
     {
         base.OnCellFormatting(e);
-        if (copying || e.RowIndex < 0 || !(e.Value is string text)) return;
-        e.Value = BreakLongWords(text, e.CellStyle.Font, Columns[e.ColumnIndex].Width - e.CellStyle.Padding.Horizontal - Theme.Scale(4));
+        if (e.RowIndex < 0 || !(e.Value is string text)) return;
+
+        // Excel runs a pasted cell that starts with one of these as a formula, and the sender may have written it
+        if (copying) e.Value = Regex.Replace(text, @"(^|[\t\r\n])(?=[=+\-@])", "$1'");
+        else e.Value = BreakLongWords(text, e.CellStyle.Font, Columns[e.ColumnIndex].Width - e.CellStyle.Padding.Horizontal - Theme.Scale(4));
         e.FormattingApplied = true;
     }
 

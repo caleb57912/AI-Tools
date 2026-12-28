@@ -443,22 +443,40 @@ class SenderCheck
             earlier = set;
             if (ProvesFrom(set.Results) || !CheckSettings.FilterSealers.Contains(DomainList.GetOwner(set.Sealer))) break;
         }
-        bool confirmed = earlier != null && earlier.Confirmed;
-        if (filter == "" && !(confirmed && ProvesFrom(earlier.Results))) return false;
+        bool intact = earlier != null && earlier.Confirmed;
+        if (filter == "" && !(intact && ProvesFrom(earlier.Results))) return false;
+
+        // Anyone with an account at Google or Microsoft can receive a real email, change it and send it on with a trusted seal.
+        // So believe saved results only when a known filter passed the email on and they are about the recipient's own mailbox.
+        bool confirmed = intact && filter != "" && SavedHere(earlier);
 
         var passer = filter == "" ? "another mail system" : filter;
         var parts = final.Where(r => r.Method == "spf" || r.Method == "dkim" || r.Method == "dmarc").Select(r => r.Method + "=" + r.Result);
-        Add(Level.Info, "Final check", string.Join(", ", parts.DefaultIfEmpty("not found")), "This looked at " + (filter == "" ? "the mail system that passed the email on" : filter + "'s server") + " instead of the original sender, so a fail here is expected.");
+        Add(Level.Info, "Final check", string.Join(", ", parts.DefaultIfEmpty("not found")), "This looked at " + (filter == "" ? "the mail system that passed the email on" : filter + "'s server") + " instead of the original sender, so a fail here is " + (filter == "" ? "common." : "expected."));
         if (earlier == null)
         {
             Add(Level.Warn, "ARC", "Not found", passer + " passed this email on, and there is no ARC record of the check made before that. Nothing here proves who sent it. Look the email up in " + passer + "'s dashboard.");
             return true;
         }
-        if (confirmed) Add(Level.Pass, "ARC", "pass", "Your mail provider confirmed the results saved before " + passer + " passed the email on. The rows for DMARC, SPF and DKIM use those results, recorded by " + earlier.Sealer + ".");
+        if (filter == "")
+        {
+            Add(Level.Warn, "ARC", "Passed earlier only", "This passed at " + earlier.Sealer + " before another mail system sent it on, but it failed when it reached you. Forwarding can cause that, and so can someone changing the email on the way, so nothing here proves who wrote it.");
+            if (final.Any(r => r.Method == "compauth" && r.Result == "fail")) Add(Level.Fail, "Microsoft 365 check", "compauth=fail", "Microsoft's combined check says the sender isn't proven.");
+        }
+        else if (confirmed) Add(Level.Pass, "ARC", "pass", "Your mail provider confirmed the results saved before " + passer + " passed the email on. The rows for DMARC, SPF and DKIM use those results, recorded by " + earlier.Sealer + ".");
+        else if (intact) Add(Level.Warn, "ARC", "From another mailbox", "The saved results were recorded when a different mailbox received the email, not yours. Someone there could have changed it before sending it on, so these results prove nothing.");
         else if (arc.Answer == "pass") Add(Level.Warn, "ARC", "Unknown sealer", "The saved results were sealed by a mail system that isn't on this app's trusted list. Anyone can add a seal, so these results prove nothing.");
         else Add(Level.Warn, "ARC", arc.Answer == "" ? "Not confirmed" : arc.Answer, "There are saved results from before " + passer + " passed the email on, but your mail provider did not confirm them. This can happen when " + passer + " changes the email, such as adding a banner. Compare them with " + passer + "'s dashboard.");
         Judge(earlier.Results, confirmed, true);
         return true;
+    }
+
+    // True when the results were recorded by the recipient's own mail provider or a known filter, for the recipient's domain
+    bool SavedHere(ArcSet set)
+    {
+        if (CheckSettings.FilterSealers.Contains(DomainList.GetOwner(set.Sealer))) return true;
+        var final = arc.Sets.FirstOrDefault(s => s.ByProvider);
+        return providerStops.Any(h => Provider(h.By) == Provider(set.Sealer)) && (final == null || final.SentTo == "" || set.SentTo == "" || final.SentTo == set.SentTo);
     }
 
     // Explain SPF, DKIM and DMARC. Only results that are believed can count as a pass.
@@ -529,7 +547,7 @@ class SenderCheck
         else Add(proven ? Level.Info : spf.Result == "fail" && !overruled && !matched ? Level.Fail : Level.Warn, "SPF", spf.Result, DescribeSpf(spf.Result, spfDomain) + (proven ? " The From address is proven another way, so this is probably from forwarding or a mailing service." : matched ? " Another result says the From address is real, but nothing confirms it." : ""));
 
         if (dkim == null || dkim.Result == "none") Add(proven ? Level.Info : Level.Warn, "DKIM", dkim == null ? "not checked" : "none", "The email has no verified signature.");
-        else if (dkim.Result == "pass") Add(dkimMatches ? good : Level.Info, "DKIM", "pass", claims + "Signed by " + (dkimDomain == "" ? "an unnamed domain" : dkimDomain) + ", and not changed since." + (aboutRelay && dkimMatches ? " The relay may have added this signature." : "") + (dkimMatches ? "" : " That isn't the From domain, so on its own it proves nothing about the From address."));
+        else if (dkim.Result == "pass") Add(dkimMatches ? good : Level.Info, "DKIM", "pass", claims + "Signed by " + (dkimDomain == "" ? "an unnamed domain" : dkimDomain) + (saved ? ", and not changed before that check." : ", and not changed since.") + (aboutRelay && dkimMatches ? " The relay may have added this signature." : "") + (dkimMatches ? "" : " That isn't the From domain, so on its own it proves nothing about the From address."));
         else Add(proven ? Level.Info : Level.Warn, "DKIM", dkim.Result, "The signature" + (dkimDomain == "" ? "" : " from " + dkimDomain) + " could not be verified" + (dkim.Note == "" ? "" : " (" + dkim.Note + ")") + ". The email was changed on the way or the signature is wrong.");
 
         if (compauth?.Result == "fail" && dmarc?.Result != "fail") Add(Level.Fail, "Microsoft 365 check", "compauth=fail", "Microsoft's combined check says the sender isn't proven" + (compauth.Get("reason") == "" ? "" : " (reason " + compauth.Get("reason") + ")") + ".");

@@ -101,7 +101,7 @@ static class MailRoute
         if (hop.Mismatch && !looked.Success && FindIp(hop.Claimed) == hop.ClaimedIp) hop.From = hop.FromIp;
         var tls = Regex.Match(route, @"\bTLS\s?v?(1)[._]?([0-3])\b", RegexOptions.IgnoreCase);
         if (tls.Success) hop.Tls = "TLS " + tls.Groups[1].Value + "." + tls.Groups[2].Value;
-        hop.Encrypted = Regex.IsMatch(part("with"), @"\b(E|UTF8|L)?SMTPS\w*|\bE?SMTPSA?\b|LMTPS|HTTPS|TLS", RegexOptions.IgnoreCase) || Regex.IsMatch(route, @"\bTLS[\sv_=]*1|version=TLS|cipher=|using TLS", RegexOptions.IgnoreCase);
+        hop.Encrypted = Regex.IsMatch(part("with"), @"\b(E|UTF8|L)?SMTPSA?\b|LMTPS|HTTPS|TLS", RegexOptions.IgnoreCase) || Regex.IsMatch(route, @"\bTLS[\sv_=]*1|version=TLS|cipher=|using TLS", RegexOptions.IgnoreCase);
         return hop;
     }
 
@@ -172,7 +172,7 @@ static class MailRoute
         }
         for (; at >= 0 && SenderCheck.Provider(hops[at].By) == follow; at--)
         {
-            if (IsMicrosoftRelay(hops[at].FromIp)) source = hops[at];
+            if (IsMicrosoftRelay(hops[at].FromIp)) { source = hops[at]; follow = "outlook.com"; }
             else if (CameFromOutside(hops[at])) return hops[at];
 
             // The email was written in a mailbox here, so anything older is made up

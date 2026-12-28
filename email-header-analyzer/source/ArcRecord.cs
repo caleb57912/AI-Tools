@@ -9,6 +9,9 @@ class ArcSet
     public int Number;
     public string Sealer = "";
     public bool ByProvider;
+
+    // The recipient's domain, which Microsoft 365 records
+    public string SentTo = "";
     public Header Source;
 
     // True when the provider vouched for the record and every mail system since this set is trusted
@@ -46,7 +49,8 @@ class ArcRecord
             sets.Add(new ArcSet
             {
                 Number = number, Sealer = sealer, Source = result, Results = SenderCheck.ReadResultList(result.Start),
-                ByProvider = addedByProvider(result) && addedByProvider(seal) && isProvider(sealer)
+                ByProvider = addedByProvider(result) && addedByProvider(seal) && isProvider(sealer),
+                SentTo = Regex.Match(result.Start, @"\bsmtp\.rcpttodomain=([A-Za-z0-9.-]+)", RegexOptions.IgnoreCase).Groups[1].Value.Trim('.').ToLowerInvariant()
             });
         }
 

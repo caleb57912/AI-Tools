@@ -223,6 +223,26 @@ X-Forefront-Antispam-Report: CIP:100.24.129.5;CTRY:US;SCL:-1;SFV:SKN;H:ipw.inkyp
         Is("A sealer hidden behind filler breaks the chain", SenderCheck.Run(chain.Replace("ARC-Seal: i=2;", "ARC-Seal: z=" + new string('a', 9000) + "; i=2;")).Verdict != Level.Pass);
         Is("A missing set breaks the chain", SenderCheck.Run(Inky.Replace("i=2;", "i=3;")).Verdict != Level.Pass);
         Is("A repeated set breaks the chain", SenderCheck.Run(threeSets.Replace(inkySeal, inkySeal + inkySeal)).Verdict != Level.Pass);
+        var resent = Inky.Replace("100.24.129.5", "203.0.113.66");
+        check = SenderCheck.Run(resent);
+        Is("A changed email sent on from a trusted mail service doesn't pass", check.Verdict == Level.Fail && Find(check, "ARC").Level == Level.Warn && !check.Findings.Any(f => f.Level == Level.Pass));
+        check = SenderCheck.Run(resent.Replace("compauth=fail reason=001", "compauth=none"));
+        Is("Forwarded mail that only passed earlier is a warning", check.Verdict == Level.Warn && Find(check, "ARC").Result == "Passed earlier only");
+        var elsewhere = Inky.Replace("198.51.100.9) smtp.rcpttodomain=example.com", "198.51.100.9) smtp.rcpttodomain=other.example");
+        Is("Results saved for another mailbox don't pass through Inky", elsewhere != Inky && SenderCheck.Run(elsewhere).Verdict == Level.Warn && Find(SenderCheck.Run(elsewhere), "ARC").Result == "From another mailbox");
+        Is("Results saved at another provider don't pass through Inky", SenderCheck.Run(Inky.Replace("ARC-Seal: i=1; a=rsa-sha256; s=arcselector10001; d=microsoft.com", "ARC-Seal: i=1; a=rsa-sha256; d=google.com")).Verdict == Level.Warn);
+        System.Func<string, string, string> stop = (from, by) => "Received: from " + from + " by " + by + " with ESMTPS id 1; Tue, 1 Dec 2026 15:00:05 +0000\n";
+        const string fail = "spf=fail smtp.mailfrom=example.org; dmarc=fail header.from=example.org", pass = "spf=pass (google.com: domain of a@example.org designates 40.93.0.10 as permitted sender) smtp.mailfrom=a@example.org; dmarc=pass header.from=example.org";
+        System.Func<string, SenderCheck> workspace = first => SenderCheck.Run("ARC-Seal: i=3; d=google.com; cv=pass; b=a\nARC-Authentication-Results: i=3; mx.google.com; arc=pass; " + fail + "\n" + stop("ipw.inkyphishfence.com (ipw.inkyphishfence.com. [100.24.129.5])", "mx.google.com") + "Authentication-Results: mx.google.com; arc=pass; " + fail + "\n"
+            + stop("mail-a.google.com (mail-a.google.com [209.85.128.1])", "ipw.inkyphishfence.com")
+            + "ARC-Seal: i=2; d=google.com; cv=pass; b=a\nARC-Authentication-Results: i=2; mx.google.com; " + pass + "\n" + stop("relay.outbound.protection.outlook.com (relay.outbound.protection.outlook.com. [40.93.0.10])", "mx.google.com")
+            + "ARC-Seal: i=1; d=microsoft.com; cv=none; b=a\nARC-Authentication-Results: i=1; mx.microsoft.com 1; " + first + "\n" + stop("host.example.net (198.51.100.94)", "A.mail.protection.outlook.com (10.1.1.1)")
+            + "From: Alex <alex@example.org>\nTo: sam@corp.example\nSubject: Hi\nDate: Tue, 1 Dec 2026 15:00:00 +0000\nMessage-ID: <1@example.org>");
+        check = workspace(fail.Replace("spf=fail", "spf=fail (sender ip is 198.51.100.94)"));
+        Is("A relay's pass is caught at Google with Inky too", check.Verdict == Level.Fail && Find(check, "First server").Result == "Failed, then passed" && check.Hops.Single(h => h.IsOrigin).FromIp == "198.51.100.94");
+        Is("And the same route passes when the first server did", workspace("spf=pass (sender ip is 198.51.100.94) smtp.mailfrom=example.org; dmarc=pass header.from=example.org").Verdict == Level.Pass);
+        Is("SMTPSVC doesn't mean encrypted", !SenderCheck.Run("Received: from a.example.net (198.51.100.7) by b.example.com with Microsoft SMTPSVC(10.0.17763.1); Tue, 1 Dec 2026 15:00:05 +0000\nFrom: a@example.net").Hops[0].Encrypted);
+        Is("A saved signature isn't called unchanged", Find(SenderCheck.Run(Inky), "DKIM").Meaning.Contains("before that check"));
         Is("ARC results about another address don't pass", SenderCheck.Run(Inky.Replace("sam@example.org", "sam@example.net")).Verdict == Level.Fail);
 
         Console.WriteLine("Messy or wrong input");
@@ -594,6 +614,12 @@ X-Forefront-Antispam-Report: CIP:100.24.129.5;CTRY:US;SCL:-1;SFV:SKN;H:ipw.inkyp
             Call(Part<Button>(form, "routeButton"), "OnClick", EventArgs.Empty);
             Is("The first stop shows both addresses", Convert.ToString(grid.Rows[0].Cells[3].Value).StartsWith("198.51.100.94\r\nDoesn't match 127.0.0.1") && FitsColumns(grid));
             Photograph(form, folder, "relayed-route");
+            Paste(input, "Subject: =HYPERLINK(\"https://bad.example\",\"Open\")\n" + Relayed.Replace("Subject:", "X-Old-Subject:"));
+            Call(Part<Button>(form, "headersButton"), "OnClick", EventArgs.Empty);
+            grid.SelectAll();
+            var copied = grid.GetClipboardContent().GetText();
+            Is("A copied row can't start a formula in Excel", copied.Contains("\t'=HYPERLINK(") && !copied.Contains("\t="));
+            Call(Part<Button>(form, "routeButton"), "OnClick", EventArgs.Empty);
             Paste(input, Inky);
 
             // Look up addresses with made-up answers, then show every table they fill in
