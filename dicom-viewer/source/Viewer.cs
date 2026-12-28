@@ -78,7 +78,7 @@ class ViewerPanel : Panel
         var windows = Menu("Presets", "Brightness and contrast presets");
         for (int i = 0; i < Presets.Length; i++) { int n = i; Sub(windows, Presets[i][0] + "   (W " + Presets[i][2] + "  L " + Presets[i][1] + ")", (i + 1).ToString(), () => Preset(n)); }
         windows.DropDownItems.Add(new ToolStripSeparator());
-        Sub(windows, "From the file", "0", () => FromFile(Active));
+        Sub(windows, "From the file", "0", () => FromFile(Active, true));
         Sub(windows, "Automatic", "", () => { var f = Active.Current; if (f != null && f.Raw != null) { double c, w; f.AutoWindow(out c, out w); Active.SetWindow(c, w); Follow(Active); } });
         Sub(windows, "Type exact values...", "", ExactWindow); Sub(windows, "Invert", "I", Invert);
         windows.DropDownItems.Add(new ToolStripSeparator()); foreach (var top in new[] { 5, 10 }) { int n = top; Sub(windows, "PET, SUV 0 to " + n, "", () => PetPreset(n)); }
@@ -436,11 +436,11 @@ class ViewerPanel : Panel
         v.SetWindow((double)Presets[n][1], (double)Presets[n][2]); Follow(v);
     }
 
-    // The brightness that the file asks for, with its own brightness table if it has one
-    void FromFile(Viewport v)
+    // The brightness that the file asks for. When it has both a window and a brightness table, the key gives the window, as when the file opens, and the menu gives the table
+    void FromFile(Viewport v, bool table)
     {
         var f = v.Current; if (f == null || f.Raw == null) return; double c, w; f.DefaultWindow(out c, out w);
-        v.SetWindow(c, w); v.UseVoiLut = f.VoiLut != null; Follow(v);
+        v.SetWindow(c, w); v.UseVoiLut = f.VoiLut != null && (table || f.Centers.Length == 0); Follow(v);
     }
 
     void PetPreset(int top)
@@ -539,7 +539,7 @@ class ViewerPanel : Panel
             case Keys.OemPeriod: v.Rotate(1); return true; case Keys.Oemcomma: v.Rotate(-1); return true;
             case Keys.H: showText = !showText; Apply(); return true; case Keys.K: ToggleKey(); return true; case Keys.J: NextKey(); return true;
             case Keys.Delete: v.DeletePicked(); return true; case Keys.Escape: v.CancelDrawing(); return true; case Keys.Back: main.ShowList(); return true;
-            case Keys.D0: case Keys.NumPad0: FromFile(v); return true;
+            case Keys.D0: case Keys.NumPad0: FromFile(v, false); return true;
         }
         if (k >= Keys.D1 && k <= Keys.D9) { Preset(k - Keys.D1); return true; }
         if (k >= Keys.NumPad1 && k <= Keys.NumPad9) { Preset(k - Keys.NumPad1); return true; }

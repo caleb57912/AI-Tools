@@ -133,5 +133,7 @@ static partial class Tests
             bool there = Until(() => v.Views[0].Stack != null, 15000); var a = v.Views[0]; Ok("A file's own brightness table is used at first", there && a.UseVoiLut, a.Message); a.SetWindow(1, 1); Ok("Changing the window leaves the table", !a.UseVoiLut); v.Key(Keys.D0); Ok("0 goes back to the file's own table", a.UseVoiLut);
             a.SetWindow(1, 1); All(v).OfType<ToolStrip>().SelectMany(t => t.Items.OfType<ToolStripDropDownButton>()).SelectMany(m => m.DropDownItems.OfType<ToolStripMenuItem>()).First(i => i.Text == "From the file").PerformClick(); Ok("So does the menu", a.UseVoiLut);
         }
+        s = new Studies(); Open(s, Save("both.dcm", Gray(w => w.T(0x00281050, "DS", "2").T(0x00281051, "DS", "3").SQ(0x00283010, false, new Writer().US(0x00283002, 3, 0, 16).Raw(0x00283006, "OW", Le(0, 0x8000, 0xFFFF))), new byte[] { 0, 1, 2, 2 }, 2, 2)));
+        using (var v = new ViewerPanel(s, s.Items, form)) { bool there = Until(() => v.Views[0].Stack != null, 15000); var a = v.Views[0]; bool first = a.UseVoiLut; a.SetWindow(9, 9); v.Key(Keys.D0); Ok("With both a window and a table, 0 gives the picture as it opened", there && !first && !a.UseVoiLut && a.Center == 2 && a.WindowWidth == 3, first + " " + a.UseVoiLut + " " + a.Center); }
     }
 }
