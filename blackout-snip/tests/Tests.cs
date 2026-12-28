@@ -230,6 +230,16 @@ static class Tests
         Check("Word: text on a solid black pattern and in a blacked-out or hidden equation is gone " + result.Problem, result.Problem == "" && !result.Text.Contains(Secret));
         Check("Word: text on other colors and patterns is kept, and a dark pattern is pointed out", new[] { "KEEP yellow", "KEEP pattern", "KEEP sum" }.All(result.Text.Contains) && result.Warnings.Contains("dark pattern") && !Clean(".docx", word).Warnings.Contains("dark pattern"));
 
+        // Word: form answers, which are stored a second time behind the text
+        string black = "<w:rPr><w:highlight w:val=\"black\"/></w:rPr>";
+        Func<string, string> list = look => "<w:p><w:r>" + look + "<w:fldChar w:fldCharType=\"begin\"><w:ffData><w:name w:val=\"" + (look == "" ? "KEEP" : "SECRET") + " field\"/><w:ddList><w:result w:val=\"1\"/></w:ddList></w:ffData></w:fldChar></w:r><w:r>" + look + "<w:fldChar w:fldCharType=\"end\"/></w:r></w:p>";
+        result = Clean(".docx", EditZip(word, new Dictionary<string, Func<string, string>>
+        {
+            { "word/document.xml", body("<w:p><w:sdt><w:sdtPr><w:date w:fullDate=\"SECRET-05-12T00:00:00Z\"><w:dateFormat w:val=\"KEEP format\"/></w:date></w:sdtPr><w:sdtContent><w:r>" + black + "<w:t>SECRET date</w:t></w:r></w:sdtContent></w:sdt></w:p>" +
+                "<w:p><w:sdt><w:sdtPr><w:dropDownList w:lastValue=\"SECRET choice\"/></w:sdtPr><w:sdtContent><w:r><w:t>KEEP choice</w:t></w:r></w:sdtContent></w:sdt></w:p>" + list(black) + list("")) }
+        }));
+        Check("Word: form answers behind blacked-out text are gone, and other fields are kept " + result.Problem, result.Problem == "" && !result.Text.Contains(Secret) && result.Found.Contains("Form answers") && new[] { "KEEP format", "KEEP choice", "KEEP field" }.All(result.Text.Contains));
+
         // Word: a sideways photo with its right half cropped off, a cropped drawing, and a footnote of hidden text
         string crop = "<pic:blipFill xmlns:pic=\"http://schemas.openxmlformats.org/drawingml/2006/picture\">{0}<a:srcRect xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\" r=\"50000\"/></pic:blipFill>";
         string drawing = string.Format(Blip, "rId98").Replace("/>", "><a:extLst><a:ext uri=\"x\"><v:svgBlip xmlns:v=\"http://schemas.microsoft.com/office/drawing/2016/SVG/main\" r:embed=\"rId97\"/></a:ext></a:extLst></a:blip>");

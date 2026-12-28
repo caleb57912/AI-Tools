@@ -264,6 +264,9 @@ class OfficeFile : ScrubFile
                 RemoveAll(root, e => new[] { "rsids", "attachedTemplate", "trackRevisions", "docVars", "mailMerge", "docId", "activeWritingStyle", "saveThroughXslt" }.Contains(e.Name.LocalName));
                 RemoveLinks(name, "attachedTemplate|mailMerge|transform");
             }
+
+            // Forms keep a second copy of an answer behind the text on the page
+            if (RemoveAttributes(root, a => a.Name == W + "fullDate" || a.Name == W + "lastValue") > 0) AddFound("Form answers stored behind the text");
             RedactWord(root);
 
             // A link can give away what its blacked-out text said
@@ -334,7 +337,11 @@ class OfficeFile : ScrubFile
 
             // Automatic color turns white on black shading, so that text is readable and probably meant to be
             bool dark = ink != null && ink != "auto" ? IsDark(ink) : highlighted;
-            if (dark) Redact(run.Descendants().Where(IsText));
+            if (dark)
+            {
+                Redact(run.Descendants().Where(IsText));
+                if (RemoveAll(run, e => e.Name == W + "ffData") > 0) AddFound("Form answers stored behind the text");
+            }
             else if (run.Descendants().Any(e => IsText(e) && e.Value.Trim() != "")) AddWarning("Some light text sits on a black background. It was kept, because it looks readable.");
         }
     }
