@@ -52,6 +52,9 @@ class OfficeFile : ScrubFile
 
     // The text parts take many times their size once they are read, so they get a smaller limit
     const long LargestText = 200L * 1024 * 1024;
+
+    // Real documents nest a few dozen levels
+    const int DeepestPart = 1000;
     // =====================================================
 
     static readonly XNamespace W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
@@ -63,6 +66,7 @@ class OfficeFile : ScrubFile
 
     readonly Dictionary<string, byte[]> parts = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
     readonly Dictionary<string, XDocument> documents = new Dictionary<string, XDocument>(StringComparer.OrdinalIgnoreCase);
+    bool swapped;
     readonly List<string> sites = new List<string>();
     readonly string extension, main;
 
@@ -98,7 +102,12 @@ class OfficeFile : ScrubFile
                 // Excel writes line breaks in old-style buttons as web code, which isn't valid here
                 byte[] data = name.EndsWith(".vml", StringComparison.OrdinalIgnoreCase) ? Encoding.UTF8.GetBytes(Regex.Replace(Encoding.UTF8.GetString(parts[name]), @"<br\s*>", "<br/>", RegexOptions.IgnoreCase)) : parts[name];
                 using (var stream = new MemoryStream(data))
-                using (var reader = XmlReader.Create(stream, new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null })) documents[name] = XDocument.Load(reader, LoadOptions.PreserveWhitespace);
+                {
+                    // A trick file can nest so deeply that working on it would close the app
+                    using (var reader = XmlReader.Create(stream, Safely())) while (reader.Read()) if (reader.Depth > DeepestPart) throw new InvalidDataException("The file is damaged.");
+                    stream.Position = 0;
+                    using (var reader = XmlReader.Create(stream, Safely())) documents[name] = XDocument.Load(reader, LoadOptions.PreserveWhitespace);
+                }
             }
             catch (XmlException) { throw new InvalidDataException("A part inside the file could not be read (" + name + "). Open it in Office, save it again, then open that here."); }
 
@@ -113,6 +122,8 @@ class OfficeFile : ScrubFile
         if (!main.StartsWith(extension == ".docx" ? "word/" : extension == ".xlsx" ? "xl/" : "ppt/", StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("This file is put together in an unusual way. Open it in Office, save it under a new name, then open that here.");
         Clean();
     }
+
+    static XmlReaderSettings Safely() => new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null, CloseInput = false };
 
     static bool IsXml(string name) => name.EndsWith(".xml", StringComparison.OrdinalIgnoreCase) || name.EndsWith(".rels", StringComparison.OrdinalIgnoreCase) || name.EndsWith(".vml", StringComparison.OrdinalIgnoreCase);
 
@@ -178,7 +189,7 @@ class OfficeFile : ScrubFile
         foreach (string name in parts.Keys)
             if (Regex.IsMatch(name, "/embeddings/", RegexOptions.IgnoreCase)) AddWarning("Another file is embedded inside (" + Path.GetFileName(name) + "). It was not cleaned. Delete it in Office if you don't need it.");
             else if (!Regex.IsMatch(name, Known, RegexOptions.IgnoreCase)) AddWarning("Part \"" + name + "\" is not one this tool knows, so it was kept as it is.");
-        AddWarning("Read it through before sharing. Text you can still see is kept. To black out parts of a page, save it as a PDF in Office and open that here.");
+        AddWarning("Read it through before sharing. Text you can still see is kept, and so is anything covered by a shape or picture. To black out parts of a page, save it as a PDF in Office and open that here.");
     }
 
     // Removing text or a picture leaves its link or image file behind in the zip. Drop links nothing mentions, then parts nothing links to.
@@ -514,6 +525,7 @@ class OfficeFile : ScrubFile
         foreach (string name in documents.Keys.Where(name => !name.EndsWith(".rels")).ToList())
         {
             var root = documents[name].Root;
+            swapped = IsDarkDesign(name);
             foreach (var shape in root.Descendants().Where(e => (e.Name.LocalName == "cNvPr" || e.Name.LocalName == "docPr") && e.Attribute("id") != null))
             {
                 // Descriptions often hold the original file name or folder
@@ -530,7 +542,7 @@ class OfficeFile : ScrubFile
             {
                 // Light text on black was meant to be read
                 var ink = run.Elements(A + "rPr").Elements(A + "solidFill").Elements().FirstOrDefault();
-                if (ink != null && !IsBlackColor(ink) || ink == null && IsStyledCell(run.Ancestors(A + "tc").FirstOrDefault())) { AddWarning("Some light text sits on a black background. It was kept, because it looks readable."); continue; }
+                if (ink != null && !IsBlackColor(ink) || ink == null && (swapped || IsStyledCell(run.Ancestors(A + "tc").FirstOrDefault()))) { AddWarning("Some light text sits on a black background. It was kept, because it looks readable."); continue; }
                 Redact(run.Elements(A + "t"));
                 RemoveAll(run, e => e.Name.LocalName == "hlinkClick" || e.Name.LocalName == "hlinkMouseOver");
             }
@@ -547,6 +559,8 @@ class OfficeFile : ScrubFile
             if (oldBox || root.Descendants().Where(e => e.Name.LocalName == "spPr").Any(look => look.Elements(A + "solidFill").Elements().Any(IsBlackColor) ||
                 !look.Elements().Any(e => e.Name.LocalName.EndsWith("Fill")) && look.Parent.Elements().Where(e => e.Name.LocalName == "style").Elements(A + "fillRef").Where(e => (string)e.Attribute("idx") != "0").Elements().Any(IsBlackColor)))
                 AddWarning("There is a black shape. Whatever is under it is STILL IN THE FILE. Save it as a PDF in Office and open that here instead.");
+            else if (!Regex.IsMatch(name, "/(charts|theme|slideMasters|slideLayouts|notesMasters|handoutMasters|diagrams)/", RegexOptions.IgnoreCase) && root.Descendants().Where(e => e.Name.LocalName == "spPr").Any(IsCover))
+                AddWarning("There is a filled shape with no words in it. If it covers something, that is STILL IN THE FILE. Save it as a PDF in Office and open that here instead.");
         }
     }
 
@@ -560,6 +574,14 @@ class OfficeFile : ScrubFile
             AddFound("Original pictures kept behind effects or removed backgrounds");
         }
 
+        // Cropping to a circle, or moving a picture inside a shape, hides part of it in ways that can't be cut here
+        if (documents.Values.SelectMany(document => document.Descendants(A + "blip")).Any(blip =>
+        {
+            var fill = blip.Parent;
+            var shape = fill.Parent;
+            if (fill.Descendants(A + "fillRect").Any(e => e.Attributes().Any(side => side.Value.StartsWith("-")))) return true;
+            return shape != null && shape.Name.LocalName == "pic" && shape.Elements().Where(e => e.Name.LocalName == "spPr").Any(look => look.Elements(A + "custGeom").Any() || look.Elements(A + "prstGeom").Any(e => (string)e.Attribute("prst") != "rect"));
+        })) AddWarning("A picture is cropped to a shape, and still holds the parts outside it. Save it as a PDF in Office and open that here instead.");
         var places = new List<Tuple<string, XElement, string>>();
         foreach (string name in documents.Keys.Where(name => !name.EndsWith(".rels")).ToList())
             foreach (var blip in documents[name].Descendants(A + "blip"))
@@ -635,12 +657,36 @@ class OfficeFile : ScrubFile
             IsYes(look.Attribute("firstCol")) && cell == row.Elements(A + "tc").First() || IsYes(look.Attribute("lastCol")) && cell == row.Elements(A + "tc").Last();
     }
 
+    // Dark slide designs swap the theme's black and white. The slide's master says so, and a slide or layout can change it back.
+    bool IsDarkDesign(string part)
+    {
+        for (int i = 0; i < 3 && part != null && documents.ContainsKey(part) && part.StartsWith("ppt/", StringComparison.OrdinalIgnoreCase); i++)
+        {
+            var map = documents[part].Descendants().FirstOrDefault(e => e.Name == P + "clrMap" || e.Name == A + "overrideClrMapping");
+            if (map != null) return (string)map.Attribute("tx1") == "lt1";
+            XDocument rels;
+            if (!documents.TryGetValue(RelsFor(part), out rels)) return false;
+            string from = RelsFor(part);
+            part = rels.Root.Elements(Rels + "Relationship").Where(link => Regex.IsMatch((string)link.Attribute("Type") ?? "", "/(slideLayout|slideMaster)$")).Select(link => Resolve(from, link)).FirstOrDefault();
+        }
+        return false;
+    }
+
+    // A box in any other color can hide things just as well. Shapes with words of their own are left out, because they are usually just that.
+    static bool IsCover(XElement look)
+    {
+        var shape = look.Parent;
+        if (shape == null || shape.Name.LocalName == "pic" || shape.Descendants().Any(e => IsText(e) && e.Value.Trim() != "")) return false;
+        if (look.Elements(A + "noFill").Any()) return false;
+        return look.Elements().Any(e => e.Name.Namespace == A && e.Name.LocalName.EndsWith("Fill")) || shape.Elements().Where(e => e.Name.LocalName == "style").Elements(A + "fillRef").Any(e => (string)e.Attribute("idx") != "0");
+    }
+
     // Black in shapes and slide text: a color number, the theme's text color, or Windows' own black
-    static bool IsBlackColor(XElement color)
+    bool IsBlackColor(XElement color)
     {
         if (color.Elements().Any(e => e.Name.LocalName.StartsWith("lum") || e.Name.LocalName == "tint" || e.Name.LocalName == "alpha")) return false;
         string value = (string)color.Attribute("val");
-        return color.Name == A + "schemeClr" ? value == "tx1" || value == "dk1" : color.Name == A + "sysClr" ? IsDark((string)color.Attribute("lastClr")) : IsDark(value) || value == "black";
+        return color.Name == A + "schemeClr" ? value == "dk1" || value == (swapped ? "bg1" : "tx1") : color.Name == A + "sysClr" ? IsDark((string)color.Attribute("lastClr")) : IsDark(value) || value == "black";
     }
 
     void Redact(IEnumerable<XElement> texts)
@@ -676,12 +722,15 @@ class OfficeFile : ScrubFile
     // Each part lists what it uses in a matching .rels file
     static string RelsFor(string part) { int slash = part.LastIndexOf('/'); return part.Substring(0, slash + 1) + "_rels/" + part.Substring(slash + 1) + ".rels"; }
 
-    static string Resolve(string rels, XElement link)
+    string Resolve(string rels, XElement link)
     {
         string target = (string)link.Attribute("Target") ?? "";
         if ((string)link.Attribute("TargetMode") == "External" || target.StartsWith("#")) return null;
         string folder = rels.Substring(0, rels.LastIndexOf("_rels/", StringComparison.OrdinalIgnoreCase));
-        return Uri.UnescapeDataString(new Uri(new Uri("http://x/" + folder), target).AbsolutePath.TrimStart('/'));
+        string name = new Uri(new Uri("http://x/" + folder), target).AbsolutePath.TrimStart('/');
+
+        // A name with a space can be stored as it is or in coded form
+        return parts.ContainsKey(name) ? name : Uri.UnescapeDataString(name);
     }
 
     string Target(string part, string id)

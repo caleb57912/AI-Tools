@@ -228,6 +228,7 @@ class MediaFile : ScrubFile
             var head = ReadBytes(file, position, 8);
             string name = Latin.GetString(head, 0, 4);
             long length = Math.Min(BitConverter.ToUInt32(head, 4), file.Length - position - 8);
+            if (name == "data" && length == 0 && position + 8 < file.Length) throw new InvalidDataException("This recording was not finished properly, so its sound can't be told apart from other data. Open it in an audio editor, save it again, then open that here.");
             if (WavParts.Contains(name)) keep.Add(new Piece { Start = position, Length = 8 + length });
             else AddFound("Extra part \"" + Printable(name) + "\" (names, dates or notes)");
             position += 8 + length + length % 2;

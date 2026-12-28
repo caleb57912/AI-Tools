@@ -112,6 +112,7 @@ abstract class ScrubFile : IDisposable
             progress("Checking " + Name);
             string problem = FindProblem(unfinished);
             if (problem != null) throw new InvalidDataException("The clean copy did not pass its check, so it was not kept. " + problem);
+            if (SourcePath != null && InternetMark.IsOn(SourcePath)) InternetMark.Add(unfinished);
             if (File.Exists(path)) File.Delete(path);
             File.Move(unfinished, path);
         }

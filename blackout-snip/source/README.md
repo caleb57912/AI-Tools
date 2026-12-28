@@ -21,6 +21,7 @@ The app is written in C# with Windows Forms and targets .NET Framework 4.6.2, so
 | [`PdfFile.cs`](PdfFile.cs), [`PdfWriter.cs`](PdfWriter.cs) | Draws PDF pages with Windows' own reader, and writes a new PDF that holds only pictures |
 | [`OfficeFile.cs`](OfficeFile.cs) | Word, Excel and PowerPoint |
 | [`MediaFile.cs`](MediaFile.cs) | Audio and video |
+| [`InternetMark.cs`](InternetMark.cs) | Keeps Windows' "came from the internet" mark on clean copies, so Office stays careful with them |
 | [`Picture.cs`](Picture.cs) | Holds pixels, erases them and checks saved pictures |
 | [`Canvas.cs`](Canvas.cs), [`ScreenPicker.cs`](ScreenPicker.cs) | The preview you draw on, and the screen capture |
 | [`MainForm.cs`](MainForm.cs), [`Theme.cs`](Theme.cs) | The window, colors and buttons |

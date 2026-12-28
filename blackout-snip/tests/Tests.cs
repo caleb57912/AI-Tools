@@ -255,6 +255,16 @@ static class Tests
             Check("Word: a deleted table is gone, and the other one stays", page.Descendants().Count(e => e.Name.LocalName == "tbl") == 1 && result.Text.Contains("KEEP row"));
             Check("Word: pen drawings and older-style black boxes are pointed out", result.Warnings.Contains("pen drawings") && result.Warnings.Contains("black shape"));
         }
+        string nested = string.Concat(Enumerable.Repeat("<w:ins>", 5000)) + string.Concat(Enumerable.Repeat("</w:ins>", 5000));
+        Check("Office: a trick file with endless nesting is refused", Clean(".docx", EditZip(word, new Dictionary<string, Func<string, string>> { { "word/document.xml", body(nested) } })).Problem.Contains("damaged"));
+        result = Clean(".docx", EditZip(word, new Dictionary<string, Func<string, string>>
+        {
+            { "word/document.xml", body("<w:p><w:r><w:drawing>" + string.Format(Blip, "rId99") + "</w:drawing></w:r><w:r><w:drawing><s:wsp xmlns:s=\"http://schemas.microsoft.com/office/word/2010/wordprocessingShape\"><s:spPr><a:solidFill xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\"><a:srgbClr val=\"FFFFFF\"/></a:solidFill></s:spPr></s:wsp></w:drawing></w:r></w:p>") },
+            { "word/_rels/document.xml.rels", relations(relation("rId99", "image", "media/my%20logo.png")) },
+            { "[Content_Types].xml", text => Before(text, "</Types>", "<Default Extension=\"png\" ContentType=\"image/png\"/>") }
+        }, new Dictionary<string, byte[]> { { "word/media/my%20logo.png", picture } }));
+        Check("Word: a picture with a coded name stays " + result.Problem, result.Text.Contains("my%20logo.png"));
+        Check("Word: a white box is pointed out", result.Warnings.Contains("filled shape"));
         Check("Office: a trick file that unpacks to too much text is refused", Clean(".docx", EditZip(word, new Dictionary<string, Func<string, string>>(), new Dictionary<string, byte[]> { { "word/big.xml", new byte[201 * 1024 * 1024] } })).Problem.Contains("too large"));
 
         // Excel: hidden the way LibreOffice writes it, and an old-style button with a line break
@@ -307,6 +317,14 @@ static class Tests
         Check("PowerPoint: text under black is gone, light text on black is kept " + result.Problem, result.Problem == "" && !result.Text.Contains(Secret) && result.Text.Contains("KEEP white") && result.Text.Contains("KEEP cell") && result.Text.Contains("KEEP heading"));
         Check("PowerPoint: the pointer to a removed comment is gone", result.Problem == "" && !PartText(result.Data, "ppt/slides/slide1.xml").Contains("commentRel"));
         Check("PowerPoint: something outside the slide is pointed out", result.Warnings.Contains("outside the slide"));
+        string master = "ppt/slideMasters/slideMaster1.xml", box = "<p:sp><p:nvSpPr><p:cNvPr id=\"90\" name=\"x\"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr/><p:txBody><a:bodyPr/><a:p>" + run("<a:solidFill><a:schemeClr val=\"{0}\"/></a:solidFill>", "SECRET {0}").Replace("srgbClr val=\"000000\"", "schemeClr val=\"bg1\"").Replace("</a:srgbClr>", "</a:schemeClr>") + "</a:p></p:txBody></p:sp>";
+        result = Clean(".pptx", EditZip(slides, new Dictionary<string, Func<string, string>>
+        {
+            { master, text => text.Replace("bg1=\"lt1\"", "bg1=\"dk1\"").Replace("tx1=\"dk1\"", "tx1=\"lt1\"") },
+            { "ppt/slides/slide1.xml", text => Before(text, "</p:spTree>", string.Format(box, "bg1") + string.Format(box, "tx1")) },
+            { "ppt/slides/_rels/slide1.xml.rels", relations(relation("rId98", "hyperlink", "https://keep.example/")) }
+        }));
+        Check("PowerPoint: black and white are told apart on dark designs " + result.Problem, result.Problem == "" && !result.Text.Contains("SECRET bg1") && result.Text.Contains("SECRET tx1"));
         Check("PowerPoint: an ordinary slide isn't", !Clean(".pptx", slides).Warnings.Contains("outside the slide"));
     }
 
@@ -330,6 +348,10 @@ static class Tests
         byte[] wav = Clean(".wav", File.ReadAllBytes(Path.Combine(folder, "voice.wav"))).Data;
         result = Clean(".wav", wav.Concat(Encoding.ASCII.GetBytes("SECRET")).ToArray());
         Check("WAV: stray bytes at the end are gone and reported", result.Data.SequenceEqual(wav) && result.Found.Contains("Leftover"));
+
+        byte[] unfinished = (byte[])wav.Clone();
+        BitConverter.GetBytes(0).CopyTo(unfinished, IndexOf(unfinished, "data") + 4);
+        Check("WAV: an unfinished recording is refused, not saved without sound", Clean(".wav", unfinished).Problem.Contains("not finished"));
 
         // Video: the main folder of clip.mov is the last thing in the file, so it can grow
         byte[] video = File.ReadAllBytes(Path.Combine(folder, "clip.mov"));
@@ -390,6 +412,31 @@ static class Tests
         Check("WebP: the sideways tag is read", PictureFile.WebpTurn(File.ReadAllBytes(Path.Combine(folder, "web.webp"))) == 6);
         Check("WebP: a cut-off file doesn't crash that", PictureFile.WebpTurn(File.ReadAllBytes(Path.Combine(folder, "web.webp")).Take(40).ToArray()) == 1);
 
+        // A wide-color photo has to look the same without its profile. Red gets stronger in standard colors.
+        try
+        {
+            byte[] wide = File.ReadAllBytes(Path.Combine(folder, "wide-color.png"));
+            using (var file = new PictureFile(wide, false))
+            using (var windows = WideColors(wide))
+                Check("Colors: a wide-color picture is converted, by both readers (" + (Pixel(file.GetPage(0), 5, 5) >> 16) + ", " + (Pixel(windows, 5, 5) >> 16) + ")", Pixel(file.GetPage(0), 5, 5) >> 16 > 206 && Pixel(windows, 5, 5) >> 16 > 206);
+        }
+        catch (Exception problem) when (problem is TypeLoadException || problem is FileNotFoundException) { skipped++; Console.WriteLine("SKIP  Colors: " + problem.Message); }
+
+        // The mark Windows puts on files from the internet
+        string marked = Path.Combine(Path.GetTempPath(), "blackout-snip-test-" + Guid.NewGuid().ToString("N") + ".png"), copy = marked + "-clean.png";
+        File.Copy(Path.Combine(folder, "cropped.png"), marked);
+        InternetMark.Add(marked);
+        if (!InternetMark.IsOn(marked)) { skipped++; Console.WriteLine("SKIP  Internet mark: this drive or system doesn't have it"); }
+        else
+        {
+            using (var file = ScrubFile.Open(marked)) file.Save(copy, text => { }, CancellationToken.None);
+            Check("Internet mark: the clean copy keeps it", InternetMark.IsOn(copy));
+            using (var file = ScrubFile.Open(Path.Combine(folder, "cropped.png"))) file.Save(copy, text => { }, CancellationToken.None);
+            Check("Internet mark: other files don't get one", !InternetMark.IsOn(copy));
+        }
+        File.Delete(marked);
+        File.Delete(copy);
+
         // The PDF writer and its own check
         string path = Path.Combine(Path.GetTempPath(), "blackout-snip-test-" + Guid.NewGuid().ToString("N") + ".pdf");
         PdfWriter.Write(path, 2, page => Sample("page", page), page => { }, CancellationToken.None);
@@ -404,6 +451,10 @@ static class Tests
         Check("PDF check: leftover data is caught", PdfWriter.FindProblem(pdf.Concat(new byte[] { 1 }).ToArray(), 2) != null);
         Check("PDF check: a cut-off file is caught", PdfWriter.FindProblem(pdf.Take(pdf.Length / 2).ToArray(), 2) != null);
     }
+
+    // Kept apart so the other tests still run where this reader is missing
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    static Picture WideColors(byte[] picture) => WindowsPictures.Load(picture, RotateFlipType.RotateNoneFlipNone);
 
     static int IndexOf(byte[] data, string word) => Encoding.GetEncoding(28591).GetString(data).LastIndexOf(word, StringComparison.Ordinal);
     static long Big(byte[] data, int at) => (long)data[at] << 24 | (long)data[at + 1] << 16 | (long)data[at + 2] << 8 | data[at + 3];

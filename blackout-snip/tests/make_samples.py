@@ -45,6 +45,7 @@ def pictures():
     notes.add_text("Author", "SECRET Person")
     two_colors().save(path("cropped.png"), pnginfo=notes)
     with open(path("cropped.png"), "ab") as file: file.write(b"SECRET cropped part")
+    Image.new("RGB", (60, 40), (200, 100, 100)).save(path("wide-color.png"), pnginfo=notes, icc_profile=wide_profile())
     clear = two_colors("RGBA")
     clear.putpixel((5, 5), (1, 2, 3, 0))
     clear.save(path("see-through.png"))
@@ -53,6 +54,21 @@ def pictures():
     two_colors().save(path("phone.heic"), exif=exif)
     two_colors().save(path("scan.tif"), save_all=True, append_images=[Image.new("RGB", (200, 100), "green")], description="SECRET note")
     two_colors().convert("P").save(path("moving.gif"), save_all=True, append_images=[Image.new("P", (200, 100))], comment=b"SECRET note")
+
+
+# A color profile with a wide range of colors, like the one iPhones attach (Display P3)
+def wide_profile():
+    number = lambda value: struct.pack(">i", round(value * 65536))
+    xyz = lambda *values: b"XYZ \0\0\0\0" + b"".join(map(number, values))
+    curve = b"para\0\0\0\0" + struct.pack(">HH", 3, 0) + b"".join(map(number, (2.4, 1 / 1.055, 0.055 / 1.055, 1 / 12.92, 0.04045)))
+    name = b"desc\0\0\0\0" + struct.pack(">I", 5) + b"Wide\0" + bytes(78)
+    tags = {b"desc": name + bytes(-len(name) % 4), b"cprt": b"text\0\0\0\0none", b"wtpt": xyz(0.9642, 1, 0.8249), b"rXYZ": xyz(0.51512, 0.2412, -0.00105), b"gXYZ": xyz(0.29198, 0.69225, 0.04189), b"bXYZ": xyz(0.1571, 0.06657, 0.78407), b"rTRC": curve, b"gTRC": curve, b"bTRC": curve}
+    table, data, start = struct.pack(">I", len(tags)), b"", 132 + 12 * len(tags)
+    for tag, value in tags.items():
+        table += tag + struct.pack(">II", start + len(data), len(value))
+        data += value
+    head = struct.pack(">I4sI4s4s4s", start + len(data), b"\0\0\0\0", 0x02100000, b"mntr", b"RGB ", b"XYZ ") + bytes(12) + b"acsp" + bytes(28) + number(0.9642) + number(1) + number(0.8249)
+    return head + bytes(128 - len(head)) + table + data
 
 
 def jpeg(picture, exif=b""):
