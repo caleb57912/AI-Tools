@@ -101,10 +101,10 @@ class Picture : IDisposable
     }
 
     // Build a separate image from the current pixels, for the clipboard or a file
-    public Bitmap MakeCopy()
+    public Bitmap MakeCopy(SizeF dots = default(SizeF))
     {
         var copy = new Bitmap(Width, Height, PixelFormat.Format24bppRgb);
-        copy.SetResolution(96, 96);
+        SetDots(copy, dots);
         var data = copy.LockBits(Bounds, ImageLockMode.WriteOnly, PixelFormat.Format24bppRgb);
         var row = new byte[data.Stride];
         for (int y = 0; y < Height; y++)
@@ -122,9 +122,16 @@ class Picture : IDisposable
         return copy;
     }
 
-    public byte[] ToPng()
+    // The dots per inch. Documents use it to work out the size of a repeating background, and it says nothing private.
+    static void SetDots(Bitmap copy, SizeF dots)
     {
-        using (var copy = MakeCopy())
+        bool usable = dots.Width >= 1 && dots.Width <= 10000 && dots.Height >= 1 && dots.Height <= 10000;
+        copy.SetResolution(usable ? dots.Width : 96, usable ? dots.Height : 96);
+    }
+
+    public byte[] ToPng(SizeF dots = default(SizeF))
+    {
+        using (var copy = MakeCopy(dots))
         using (var stream = new MemoryStream())
         {
             copy.Save(stream, ImageFormat.Png);
@@ -132,10 +139,10 @@ class Picture : IDisposable
         }
     }
 
-    public byte[] ToJpeg()
+    public byte[] ToJpeg(SizeF dots = default(SizeF))
     {
         var encoder = ImageCodecInfo.GetImageEncoders().First(codec => codec.FormatID == ImageFormat.Jpeg.Guid);
-        using (var copy = MakeCopy())
+        using (var copy = MakeCopy(dots))
         using (var stream = new MemoryStream())
         using (var settings = new EncoderParameters(1))
         {
@@ -210,7 +217,7 @@ class Picture : IDisposable
             }
             copy.UnlockBits(data);
             if (!seeThrough) return null;
-            copy.SetResolution(96, 96);
+            SetDots(copy, new SizeF(image.HorizontalResolution, image.VerticalResolution));
             using (var result = new MemoryStream())
             {
                 copy.Save(result, ImageFormat.Png);

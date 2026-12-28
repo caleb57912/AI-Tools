@@ -271,6 +271,18 @@ static class Tests
         Check("Word: headers and footers that are switched off are gone " + result.Problem, result.Problem == "" && !result.Text.Contains(Secret) && result.Text.Contains("KEEP header") && result.Found.Contains("switched off"));
         Check("Word: a first-page header that is in use stays", Clean(".docx", headed("<w:titlePg/>")).Text.Contains("SECRET first"));
 
+        // Word: the dots per inch of a picture, which decide the size of a repeating background
+        Func<System.Drawing.Imaging.ImageFormat, System.Drawing.Imaging.PixelFormat, byte[]> sharp = (format, kind) => { using (var image = new Bitmap(30, 30, kind)) using (var stream = new MemoryStream()) { image.SetResolution(300, 300); image.Save(stream, format); return stream.ToArray(); } };
+        result = Clean(".docx", EditZip(word, new Dictionary<string, Func<string, string>>
+        {
+            { "word/document.xml", body("<w:p><w:r><w:drawing>" + string.Format(Blip, "rId97") + string.Format(Blip, "rId98") + string.Format(Blip, "rId99") + "</w:drawing></w:r></w:p>") },
+            { "word/_rels/document.xml.rels", relations(relation("rId97", "image", "media/sharp1.jpg") + relation("rId98", "image", "media/sharp2.png") + relation("rId99", "image", "media/sharp3.png")) }
+        }, new Dictionary<string, byte[]> { { "word/media/sharp1.jpg", sharp(System.Drawing.Imaging.ImageFormat.Jpeg, System.Drawing.Imaging.PixelFormat.Format24bppRgb) }, { "word/media/sharp2.png", sharp(System.Drawing.Imaging.ImageFormat.Png, System.Drawing.Imaging.PixelFormat.Format24bppRgb) }, { "word/media/sharp3.png", sharp(System.Drawing.Imaging.ImageFormat.Png, System.Drawing.Imaging.PixelFormat.Format32bppArgb) } }));
+        bool able;
+        using (var image = new Bitmap(new MemoryStream(sharp(System.Drawing.Imaging.ImageFormat.Png, System.Drawing.Imaging.PixelFormat.Format24bppRgb)))) able = image.HorizontalResolution > 200;
+        if (!able) { skipped++; Console.WriteLine("SKIP  Word: this system doesn't save dots per inch"); }
+        else Check("Word: pictures keep their dots per inch " + result.Problem, result.Problem == "" && new[] { "sharp1.jpg", "sharp2.png", "sharp3.png" }.All(name => { using (var image = new Bitmap(new MemoryStream(Part(result.Data, "word/media/" + name)))) return Math.Abs(image.HorizontalResolution - 300) < 1; }));
+
         // Word: a sideways photo with its right half cropped off, a cropped drawing, and a footnote of hidden text
         string crop = "<pic:blipFill xmlns:pic=\"http://schemas.openxmlformats.org/drawingml/2006/picture\">{0}<a:srcRect xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\" r=\"50000\"/></pic:blipFill>";
         string drawing = string.Format(Blip, "rId98").Replace("/>", "><a:extLst><a:ext uri=\"x\"><v:svgBlip xmlns:v=\"http://schemas.microsoft.com/office/drawing/2016/SVG/main\" r:embed=\"rId97\"/></a:ext></a:extLst></a:blip>");
@@ -350,6 +362,12 @@ static class Tests
         Check("Excel: a cell in a shade next to black is emptied, and a scenario is gone " + result.Problem, result.Problem == "" && !result.Text.Contains(Secret) && result.Found.Contains("Saved scenarios"));
         result = Clean(".xlsx", EditZip(excel, new Dictionary<string, Func<string, string>> { { "xl/styles.xml", text => tinted(text, "0.5") } }));
         Check("Excel: a grey cell is kept", result.Text.Contains("SECRET covered"));
+
+        // Excel: sheets in a folder of another name, which other programs can use
+        byte[] moved = Rename(excel, "xl/worksheets/sheet1", "xl/pages/sheet1", "xl/worksheets/sheet2", "xl/pages/sheet2", "xl/worksheets/_rels/sheet1", "xl/pages/_rels/sheet1");
+        moved = EditZip(moved, new Dictionary<string, Func<string, string>> { { "xl/_rels/workbook.xml.rels", text => text.Replace("worksheets/", "pages/") }, { "[Content_Types].xml", text => text.Replace("/xl/worksheets/", "/xl/pages/") } });
+        result = Clean(".xlsx", moved);
+        Check("Excel: sheets in another folder keep their words, and black cells are emptied " + result.Problem, result.Problem == "" && !result.Text.Contains(Secret) && result.Text.Contains(Keep) && result.Text.Contains("xl/pages/") && !result.Text.Contains("xl/worksheets/") && !result.Warnings.Contains("not one this tool knows"));
 
         // Excel: headings of a table, checkboxes next to a comment, a filtered chart line and the names of people who shared the file
         result = Clean(".xlsx", EditZip(excel, new Dictionary<string, Func<string, string>>

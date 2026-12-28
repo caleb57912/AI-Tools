@@ -205,7 +205,7 @@ class OfficeFile : ScrubFile
         // Be honest about anything this doesn't know how to check
         foreach (string name in parts.Keys)
             if (IsIn(name, "embeddings")) AddWarning("Another file is embedded inside (" + Path.GetFileName(name) + "). It was not cleaned. Delete it in Office if you don't need it.");
-            else if (!Regex.IsMatch(name, Known, RegexOptions.IgnoreCase)) AddWarning("Part \"" + name + "\" is not one this tool knows, so it was kept as it is.");
+            else if (!Regex.IsMatch(name, Known, RegexOptions.IgnoreCase) && !(documents.ContainsKey(name) && documents[name].Root.Name == X + "worksheet")) AddWarning("Part \"" + name + "\" is not one this tool knows, so it was kept as it is.");
         AddWarning("Read it through before sharing. Text you can still see is kept, and so is anything covered by a shape or picture. To black out parts of a page, save it as a PDF in Office and open that here.");
     }
 
@@ -479,7 +479,7 @@ class OfficeFile : ScrubFile
 
         var used = new HashSet<string>();
         bool blanked = false;
-        foreach (string name in documents.Keys.Where(name => name.StartsWith("xl/worksheets/", StringComparison.OrdinalIgnoreCase) && name.EndsWith(".xml", StringComparison.OrdinalIgnoreCase)).ToList())
+        foreach (string name in documents.Where(part => part.Value.Root.Name == X + "worksheet").Select(part => part.Key).ToList())
         {
             var sheet = documents[name].Root;
             RemoveAttributes(sheet, a => a.Name.LocalName == "uid");
@@ -729,10 +729,12 @@ class OfficeFile : ScrubFile
         // A logo with see-through edges would get a white box around it otherwise
         byte[] seeThrough = data[0] == 0x89 ? Picture.RebuildSeeThrough(data, area) : null;
         if (seeThrough != null) return seeThrough;
+        SizeF dots;
+        using (var original = Image.FromStream(new MemoryStream(data))) dots = new SizeF(original.HorizontalResolution, original.VerticalResolution);
         using (var file = new PictureFile(data, false, false))
         {
             file.Edit(0, picture => picture.Crop(area(picture.Bounds.Size)));
-            return data[0] == 0xFF ? file.GetPage(0).ToJpeg() : file.GetPage(0).ToPng();
+            return data[0] == 0xFF ? file.GetPage(0).ToJpeg(dots) : file.GetPage(0).ToPng(dots);
         }
     }
 
