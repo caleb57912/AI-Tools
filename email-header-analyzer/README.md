@@ -39,7 +39,7 @@ Results found where a sender could have added them are never counted as a pass.
 2. **Paste** them into the app, or open an `.eml` file.
 3. **Read** the result, and copy or save a report if you need one.
 
-[**Follow the full steps with pictures →**](how-to-use/)
+[**Follow the full steps →**](how-to-use/)
 
 The first download isn't published yet. Until then, you can [build the app yourself](source/#-build-it).
 

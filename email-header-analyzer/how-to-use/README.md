@@ -38,19 +38,13 @@ Paste into the box at the top. The answer appears by itself. You can also drop a
 
 The **Why** line says what decided it. The table explains each check, with the worst first.
 
-<!-- picture: fail -->
-
 ### 🗺️ Delivery path
 
 Click **Delivery path** to see every server the email passed through, oldest first. The shaded row is the likely true source. Stops marked "Claimed by the sender" can be made up.
 
-<!-- picture: route -->
-
 ### 🌍 Who owns the servers
 
 Click **Look up IPs** to see the country, owner and abuse contact for each address. This is the only step that uses the internet. It sends only public IP addresses to [RIPEstat](https://stat.ripe.net/).
-
-<!-- picture: ip -->
 
 Locations are estimates, and they show where the server is, not the person. Don't block an address marked "shared". Many honest senders use it too.
 

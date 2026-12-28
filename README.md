@@ -64,7 +64,7 @@ It is not a certified medical device, so do not use it as the only basis for a d
 | I want to... | Go to |
 |---|---|
 | See what it does | [**Email Header Analyzer →**](email-header-analyzer/) |
-| Follow the steps with pictures | [**How to use it →**](email-header-analyzer/how-to-use/) |
+| Follow the steps | [**How to use it →**](email-header-analyzer/how-to-use/) |
 | Read the code | [**Source code →**](email-header-analyzer/source/) |
 
 ## 💡 How these are made
