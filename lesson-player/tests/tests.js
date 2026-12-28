@@ -249,6 +249,12 @@ async function problemTests(t) {
   await page.evaluate(() => openLesson('Not there.mp4'));
   check('a missing video is explained', (await t.text('status')).includes('moved') && await page.evaluate(() => lesson.name) === 'Live.webm');
 
+  await page.evaluate(() => { video.dataset.measuring = '1'; video.currentTime = 15; });
+  await page.fill('#commentText', 'Early');
+  check('a comment typed while the length is worked out is at the start', await page.evaluate(() => commentTime) === 0);
+  await page.evaluate(() => { delete video.dataset.measuring; });
+  await page.fill('#commentText', '');
+
   // Permission lost while typing, then given back
   await page.evaluate(() => {
     const real = FileSystemFileHandle.prototype.createWritable;

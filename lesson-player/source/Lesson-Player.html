@@ -435,10 +435,12 @@ async function save(target) {
 }
 
 // ---------- Comments ----------
+// While the length is being worked out the video is far ahead for a moment, and then returns to the start
+const position = () => video.dataset.measuring ? 0 : video.currentTime;
 function seek(time) { video.currentTime = time; }
 
 function updateCommentLabel() {
-  byId('commentLabel').textContent = 'Comment at ' + formatTime(commentTime ?? video.currentTime);
+  byId('commentLabel').textContent = 'Comment at ' + formatTime(commentTime ?? position());
 }
 
 function drawComments() {
@@ -505,7 +507,7 @@ function highlight() {
 // The comment keeps the moment you started typing
 byId('commentText').oninput = () => {
   if (byId('commentText').value && commentTime === null) {
-    commentTime = video.currentTime;
+    commentTime = position();
     resumeAfter = !video.paused && !video.ended;
     video.pause();
   } else if (!byId('commentText').value) finishTyping();
@@ -520,7 +522,7 @@ function finishTyping() {
 function addComment() {
   const text = byId('commentText').value.trim();
   if (!text || lesson.locked) return byId('commentText').focus();
-  lesson.comments.push({ time: Math.round((commentTime ?? video.currentTime) * 10) / 10, text });
+  lesson.comments.push({ time: Math.round((commentTime ?? position()) * 10) / 10, text });
   byId('commentText').value = '';
   finishTyping(); drawComments(); updateCommentLabel(); changed();
 }
