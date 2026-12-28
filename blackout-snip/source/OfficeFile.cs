@@ -279,6 +279,7 @@ class OfficeFile : ScrubFile
 
             // Editing session numbers can show which parts were written together
             if (RemoveAttributes(root, a => a.Name.Namespace == W && a.Name.LocalName.StartsWith("rsid") || a.Name.LocalName == "paraId" || a.Name.LocalName == "textId") > 0) AddFound("Editing session numbers");
+            if (RemoveAttributes(root, a => a.Name == W + "ed" && a.Parent.Name == W + "permStart") > 0) AddFound("Names of people allowed to edit parts of the document");
             if (name.EndsWith("/settings.xml", StringComparison.OrdinalIgnoreCase))
             {
                 RemoveAll(root, e => new[] { "rsids", "attachedTemplate", "trackRevisions", "docVars", "mailMerge", "docId", "activeWritingStyle", "saveThroughXslt" }.Contains(e.Name.LocalName));
@@ -429,6 +430,7 @@ class OfficeFile : ScrubFile
         foreach (var part in documents.Where(part => part.Key.StartsWith("xl/", StringComparison.OrdinalIgnoreCase)))
         {
             names += RemoveAll(part.Value.Root, e => e.Name == X + "customSheetViews");
+            if (RemoveAttributes(part.Value.Root, a => a.Name == "securityDescriptor") + RemoveAll(part.Value.Root, e => e.Name == X + "securityDescriptor") > 0) AddFound("Names of people allowed to edit parts of the document");
             if (RemoveAll(part.Value.Root, e => e.Name == X + "scenarios") > 0) AddFound("Saved scenarios, with names and numbers that don't show on the sheet");
             if (part.Key.StartsWith("xl/pivotCache/", StringComparison.OrdinalIgnoreCase)) names += RemoveAttributes(part.Value.Root, a => a.Name.LocalName == "refreshedBy" || a.Name.LocalName == "refreshedDate");
         }

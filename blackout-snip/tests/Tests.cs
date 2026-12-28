@@ -235,10 +235,10 @@ static class Tests
         Func<string, string> list = look => "<w:p><w:r>" + look + "<w:fldChar w:fldCharType=\"begin\"><w:ffData><w:name w:val=\"" + (look == "" ? "KEEP" : "SECRET") + " field\"/><w:ddList><w:result w:val=\"1\"/></w:ddList></w:ffData></w:fldChar></w:r><w:r>" + look + "<w:fldChar w:fldCharType=\"end\"/></w:r></w:p>";
         result = Clean(".docx", EditZip(word, new Dictionary<string, Func<string, string>>
         {
-            { "word/document.xml", body("<w:p><w:sdt><w:sdtPr><w:date w:fullDate=\"SECRET-05-12T00:00:00Z\"><w:dateFormat w:val=\"KEEP format\"/></w:date></w:sdtPr><w:sdtContent><w:r>" + black + "<w:t>SECRET date</w:t></w:r></w:sdtContent></w:sdt></w:p>" +
+            { "word/document.xml", body("<w:permStart w:id=\"1\" w:ed=\"SECRET@example.com\"/><w:permEnd w:id=\"1\"/><w:p><w:sdt><w:sdtPr><w:date w:fullDate=\"SECRET-05-12T00:00:00Z\"><w:dateFormat w:val=\"KEEP format\"/></w:date></w:sdtPr><w:sdtContent><w:r>" + black + "<w:t>SECRET date</w:t></w:r></w:sdtContent></w:sdt></w:p>" +
                 "<w:p><w:sdt><w:sdtPr><w:dropDownList w:lastValue=\"SECRET choice\"/></w:sdtPr><w:sdtContent><w:r><w:t>KEEP choice</w:t></w:r></w:sdtContent></w:sdt></w:p>" + list(black) + list("")) }
         }));
-        Check("Word: form answers behind blacked-out text are gone, and other fields are kept " + result.Problem, result.Problem == "" && !result.Text.Contains(Secret) && result.Found.Contains("Form answers") && new[] { "KEEP format", "KEEP choice", "KEEP field" }.All(result.Text.Contains));
+        Check("Word: form answers behind blacked-out text are gone, and other fields are kept " + result.Problem, result.Problem == "" && !result.Text.Contains(Secret) && result.Found.Contains("Form answers") && result.Found.Contains("allowed to edit") && new[] { "KEEP format", "KEEP choice", "KEEP field" }.All(result.Text.Contains));
 
         // Word: fields, which hold an instruction behind the text, a packed copy of a drawing, and details kept in an unusual place
         Func<string, string, string, string> field = (code, look, words) => "<w:r><w:fldChar w:fldCharType=\"begin\"><w:fldData>SECRETDATA</w:fldData></w:fldChar></w:r><w:r><w:instrText> " + code + " </w:instrText></w:r><w:r><w:fldChar w:fldCharType=\"separate\"/></w:r><w:r>" + look + "<w:t>" + words + "</w:t></w:r><w:r><w:fldChar w:fldCharType=\"end\"/></w:r>";
@@ -358,7 +358,7 @@ static class Tests
 
         // Excel: shades right next to black, and a saved scenario
         Func<string, string, string> tinted = (text, tint) => System.Text.RegularExpressions.Regex.Replace(text, "<(fgColor|color) [^>]*/>", "<$1 theme=\"1\" tint=\"" + tint + "\"/>");
-        result = Clean(".xlsx", EditZip(excel, new Dictionary<string, Func<string, string>> { { "xl/styles.xml", text => tinted(text, "0.14999847407452621") }, { sheet, text => text.Replace("</sheetData>", "</sheetData><scenarios><scenario name=\"SECRET plan\" user=\"SECRET Person\"><inputCells r=\"A1\" val=\"5\"/></scenario></scenarios>") } }));
+        result = Clean(".xlsx", EditZip(excel, new Dictionary<string, Func<string, string>> { { "xl/styles.xml", text => tinted(text, "0.14999847407452621") }, { sheet, text => text.Replace("</sheetData>", "</sheetData><protectedRanges><protectedRange name=\"a\" sqref=\"A1\" securityDescriptor=\"SECRET-S-1-5\"/></protectedRanges><scenarios><scenario name=\"SECRET plan\" user=\"SECRET Person\"><inputCells r=\"A1\" val=\"5\"/></scenario></scenarios>") } }));
         Check("Excel: a cell in a shade next to black is emptied, and a scenario is gone " + result.Problem, result.Problem == "" && !result.Text.Contains(Secret) && result.Found.Contains("Saved scenarios"));
         result = Clean(".xlsx", EditZip(excel, new Dictionary<string, Func<string, string>> { { "xl/styles.xml", text => tinted(text, "0.5") } }));
         Check("Excel: a grey cell is kept", result.Text.Contains("SECRET covered"));
