@@ -9,23 +9,6 @@ using System.Windows.Media.Imaging;
 // Reads HEIC, AVIF and WebP pictures with the readers built into Windows
 static class WindowsPictures
 {
-    // iPhones use a wider range of colors and say so in a profile. The profile is not kept, so convert to the colors every program expects.
-    static BitmapSource ToStandardColors(BitmapSource image)
-    {
-        try
-        {
-            var profiles = ((BitmapFrame)image).ColorContexts;
-            if (profiles != null && profiles.Count > 0)
-            {
-                var converted = new ColorConvertedBitmap(image, profiles[0], new ColorContext(PixelFormats.Bgra32), PixelFormats.Bgra32);
-                converted.CopyPixels(new Int32Rect(0, 0, 1, 1), new byte[4], 4, 0);
-                return converted;
-            }
-        }
-        catch (Exception problem) when (problem is NotSupportedException || problem is FileFormatException || problem is InvalidOperationException || problem is ArgumentException || problem is IOException || problem is System.Runtime.InteropServices.COMException) { }
-        return new FormatConvertedBitmap(image, PixelFormats.Bgra32, null, 0);
-    }
-
     public static Picture Load(byte[] source, RotateFlipType turn)
     {
         BitmapSource image;
@@ -33,8 +16,9 @@ static class WindowsPictures
         {
             using (var stream = new MemoryStream(source))
             {
+                // This also converts a color profile, such as the wide colors of an iPhone, to the standard colors every program expects
                 image = BitmapDecoder.Create(stream, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad).Frames[0];
-                image = ToStandardColors(image);
+                image = new FormatConvertedBitmap(image, PixelFormats.Bgra32, null, 0);
             }
         }
         catch (Exception problem) when (problem is NotSupportedException || problem is FileFormatException || problem is System.Runtime.InteropServices.COMException || problem is ArgumentException)

@@ -412,13 +412,13 @@ static class Tests
         Check("WebP: the sideways tag is read", PictureFile.WebpTurn(File.ReadAllBytes(Path.Combine(folder, "web.webp"))) == 6);
         Check("WebP: a cut-off file doesn't crash that", PictureFile.WebpTurn(File.ReadAllBytes(Path.Combine(folder, "web.webp")).Take(40).ToArray()) == 1);
 
-        // A wide-color photo has to look the same without its profile. Red gets stronger in standard colors.
+        // A wide-color photo has to look the same without its profile. Its red of 200 is 216 in standard colors.
         try
         {
             byte[] wide = File.ReadAllBytes(Path.Combine(folder, "wide-color.png"));
             using (var file = new PictureFile(wide, false))
             using (var windows = WideColors(wide))
-                Check("Colors: a wide-color picture is converted, by both readers (" + (Pixel(file.GetPage(0), 5, 5) >> 16) + ", " + (Pixel(windows, 5, 5) >> 16) + ")", Pixel(file.GetPage(0), 5, 5) >> 16 > 206 && Pixel(windows, 5, 5) >> 16 > 206);
+                Check("Colors: a wide-color picture is converted, by both readers (" + (Pixel(file.GetPage(0), 5, 5) >> 16) + ", " + (Pixel(windows, 5, 5) >> 16) + ")", Math.Abs((Pixel(file.GetPage(0), 5, 5) >> 16) - 216) <= 3 && Math.Abs((Pixel(windows, 5, 5) >> 16) - 216) <= 3);
         }
         catch (Exception problem) when (problem is TypeLoadException || problem is FileNotFoundException) { skipped++; Console.WriteLine("SKIP  Colors: " + problem.Message); }
 
