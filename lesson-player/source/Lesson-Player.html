@@ -165,10 +165,15 @@ function reason(e) {
     NotFoundError: 'The file or folder was moved, renamed or deleted.',
     NotReadableError: 'The file can\'t be read. Close any program that is using it, such as OBS, and try again.',
     NoModificationAllowedError: 'Another program is using the file. Close it and try again.',
+    AbortError: 'The browser blocked the file because it may be unsafe.',
+    Blocked: 'The browser blocked the file because it may be unsafe.',
     TypeError: 'The browser doesn\'t allow a file with this name or type.'
   }[e.name];
   return plain ? `${plain} (${e.message})` : e.message;
 }
+
+// The browser gives a blocked file and a click on Cancel the same error name. This tells them apart
+const blockedOr = (e, signal) => e.name === 'AbortError' && !signal.aborted ? Object.assign(new Error(e.message), { name: 'Blocked' }) : e;
 
 function make(tag, props, ...children) {
   const node = Object.assign(document.createElement(tag), props);
@@ -226,7 +231,7 @@ async function copyFile(file, dir, name, signal, onBytes) {
   const handle = await dir.getFileHandle(name, { create: true });
   const count = new TransformStream({ transform(part, next) { if (onBytes) onBytes(part.byteLength); next.enqueue(part); } });
   try { await file.stream().pipeThrough(count).pipeTo(await handle.createWritable(), { signal }); }
-  catch (e) { await dir.removeEntry(name).catch(() => {}); throw e; }
+  catch (e) { await dir.removeEntry(name).catch(() => {}); throw blockedOr(e, signal); }
 }
 
 // Only one copy runs at a time
@@ -277,6 +282,7 @@ function show(part) {
 async function useFolder(handle) {
   if (!await settle()) return;
   for await (const name of handle.keys()) break;   // Fails here if the folder was moved or deleted
+  if (unfinished() || !await settle() || unfinished()) return;
   folder = handle;
   closeLesson();
   byId('start').hidden = true;
@@ -345,6 +351,9 @@ async function openLesson(name) {
       problem = `The notes file "${name + NOTES_ENDING}" can't be read, so editing is off to protect it. Fix, move or rename that file in your folder, then open the video again.`;
     }
   }
+  // Reading can take a while, so look again for anything typed since
+  if (unfinished() || !await settle() || unfinished()) return;
+  if (lesson && lesson.name === name && lesson.written !== next.written) return openLesson(name);
   closeLesson();
   lesson = next;
   showStatus(problem, true);
@@ -700,8 +709,8 @@ async function shareLesson() {
       }
       signal.throwIfAborted();
       const page = await (await out.getFileHandle(SHARE_PAGE, { create: true })).createWritable();
-      await page.write(sharePage(data));
-      await page.close();
+      try { await page.write(sharePage(data)); await page.close(); }
+      catch (e) { throw blockedOr(e, signal); }
     });
     say('shareStatus', `Done. Send the whole folder "${name}" from inside "${home.name}". People open "${SHARE_PAGE}" in it.`);
   } catch (e) {

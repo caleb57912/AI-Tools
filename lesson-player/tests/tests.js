@@ -180,6 +180,19 @@ async function fileTests(t) {
   check('a comment typed during a copy is kept', await page.inputValue('#commentText') === 'Typed during the copy' && await page.evaluate(() => lesson.name) === 'Intro (2).mp4');
   await page.fill('#commentText', '');
 
+  // Typing while a slow disk opens another video
+  await page.evaluate(() => {
+    const real = FileSystemFileHandle.prototype.getFile;
+    FileSystemFileHandle.prototype.getFile = async function () { if (this.name === 'Intro.mp4') { FileSystemFileHandle.prototype.getFile = real; await new Promise(go => { window.finishRead = go; }); } return real.call(this); };
+  });
+  await t.open('Intro.mp4');
+  await page.waitForFunction(() => window.finishRead);
+  await page.fill('#commentText', 'Typed while opening');
+  await page.evaluate(() => window.finishRead());
+  await page.waitForFunction(() => document.getElementById('status').textContent.includes("isn't added"));
+  check('a comment typed while a video opens is kept', await page.inputValue('#commentText') === 'Typed while opening');
+  await page.fill('#commentText', '');
+
   const file = (name, text) => ({ name, mimeType: '', buffer: Buffer.from(text) });
   await page.setInputFiles('#filePick', [file('sheet.pdf', '%PDF-1.4')]);
   await page.waitForFunction(() => document.querySelectorAll('#files li').length === 1);
@@ -189,14 +202,18 @@ async function fileTests(t) {
   const [download] = await Promise.all([page.waitForEvent('download'), page.click('text=page.html')]);
   check('a web page file is downloaded, not run', download.suggestedFilename() === 'page.html');
 
-  // The browser refuses some names, and the rest should still be copied
+  // The browser refuses some files, and the rest should still be copied
   await page.evaluate(() => {
     const real = FileSystemDirectoryHandle.prototype.getFileHandle;
     FileSystemDirectoryHandle.prototype.getFileHandle = function (name, options) { return name.endsWith('.lnk') && options ? Promise.reject(new TypeError('Name is not allowed.')) : real.call(this, name, options); };
+    // A file that fails the browser's safety check
+    const write = FileSystemFileHandle.prototype.createWritable;
+    FileSystemFileHandle.prototype.createWritable = function (...all) { return this.name.endsWith('.exe') ? Promise.reject(new DOMException('Blocked by Safe Browsing.', 'AbortError')) : write.apply(this, all); };
   });
-  await page.setInputFiles('#filePick', [file('bad.lnk', 'x'), file('good.txt', 'x')]);
+  await page.setInputFiles('#filePick', [file('bad.lnk', 'x'), file('unsafe.exe', 'x'), file('good.txt', 'x')]);
   await page.waitForFunction(() => document.querySelectorAll('#files li').length === 4);
   check('one file that can\'t be copied doesn\'t stop the others', (await t.text('files')).includes('good.txt') && (await t.text('fileError')).includes('bad.lnk'));
+  check('a file the browser blocks is explained', /unsafe\.exe.*may be unsafe/.test(await t.text('fileError')) && !(await t.files())['Intro (2).mp4 files/unsafe.exe']);
 
   // Cancel in the middle
   await page.evaluate(() => {

@@ -66,7 +66,7 @@ No. They can watch, read, and open the links and files.
 The video was recorded in a format the browser can't show, often HEVC. In OBS, open **Settings → Output** and choose an H.264 encoder for the next one.
 
 **Has it been tested?**
-Every change is [tested automatically](tests/) in Edge and Chrome on Windows with made-up videos. A test can't click the browser's own folder prompt, so that step is not covered.
+Every change is [tested automatically](../.github/workflows/ai-review.yml) in Edge and Chrome on Windows with made-up videos. A test can't click the browser's own folder prompt, so that step is not covered.
 
 ---
 
