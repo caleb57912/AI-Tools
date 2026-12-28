@@ -161,7 +161,7 @@ static class MailRoute
 
     public static string FindIp(string text)
     {
-        foreach (Match match in Regex.Matches(text, @"(?:IPv6:)?([0-9A-Fa-f:]*:[0-9A-Fa-f:.]+|\d{1,3}(?:\.\d{1,3}){3})(?![\w.-])", RegexOptions.IgnoreCase))
+        foreach (Match match in Regex.Matches(text, @"(?:IPv6:)?([0-9A-Fa-f:]*:[0-9A-Fa-f:.]+|[0-9]{1,3}(?:\.[0-9]{1,3}){3})(?![\w.-])", RegexOptions.IgnoreCase))
         {
             // Skip numbers that are part of a longer name such as 1.2.3.4.example.com
             if (match.Index > 0 && (char.IsLetterOrDigit(text[match.Index - 1]) || ".-".IndexOf(text[match.Index - 1]) >= 0)) continue;

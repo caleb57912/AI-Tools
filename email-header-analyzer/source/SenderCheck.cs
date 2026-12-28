@@ -146,7 +146,7 @@ class SenderCheck
 
         // A name that looks like an address hides the real one, because many mail apps show only the name
         // Lookalike symbols and invisible characters are undone first, so they can't hide the address from this check.
-        var name = Regex.Replace(Regex.Replace(from.Name, @"\p{Cs}", "").Normalize(NormalizationForm.FormKC), @"\p{Cf}", "");
+        var name = Regex.Replace(HeaderText.Simplify(from.Name), @"\p{Cf}", "");
         var shown = Regex.Match(name, @"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+");
         if (shown.Success && !DomainList.SameOwner(HeaderText.GetDomain(shown.Value), fromDomain))
             Add(Level.Fail, "Sender name", "Shows a different address", "The name says " + shown.Value + ", but the real address is " + from.Address + ". This is a common trick.");
@@ -244,7 +244,7 @@ class SenderCheck
 
     static AuthResult ReadResult(string text)
     {
-        var start = Regex.Match(text, @"^([\w-]+)(?:/\d+)?\s*=\s*([\w-]+)\s*(?:\(([^)]*)\))?");
+        var start = Regex.Match(text, @"^([\w-]+)(?:/[0-9]+)?\s*=\s*([\w-]+)\s*(?:\(([^)]*)\))?");
         if (!start.Success) return null;
         var result = new AuthResult { Method = start.Groups[1].Value.ToLowerInvariant(), Result = start.Groups[2].Value.ToLowerInvariant(), Note = start.Groups[3].Value.Trim() };
         foreach (Match detail in Regex.Matches(HeaderText.StripComments(text.Substring(start.Length)), @"([\w.-]+)\s*=\s*(""[^""]*""|\S+)"))
@@ -293,6 +293,9 @@ class SenderCheck
             var below = Enumerable.Reverse(Hops).Where(h => h.Source.Place > place).ToList();
             var ip = MailRoute.FindIp(record.Item2.FirstOrDefault(r => r.Method == "spf")?.Note ?? "");
             var hop = ip == "" ? null : below.FirstOrDefault(h => h.FromIp == ip) ?? Hops.LastOrDefault(h => h.FromIp == ip);
+
+            // Gmail writes its results below its own stop, so the next stop down isn't the one they are about
+            if (hop == null && providerStops.Count > 0 && used.Contains(record.Item1) && place > providerStops.Last().Source.Place) hop = providerStops.Last();
             if (hop == null && !record.Item1.Name.EndsWith("Original", StringComparison.OrdinalIgnoreCase)) hop = below.FirstOrDefault();
             if (hop == null || hop.Checks.Count > 0) continue;
             hop.Checks = record.Item2;
@@ -494,7 +497,7 @@ class SenderCheck
 
     static string Score(string status)
     {
-        var score = Regex.Match(status, @"score=(-?[\d.]+)");
+        var score = Regex.Match(status, @"score=(-?[0-9.]+)");
         return score.Success ? " Score: " + score.Groups[1].Value + "." : "";
     }
 

@@ -293,7 +293,17 @@ class MainForm : Form
     {
         typingTimer.Stop();
         lookup?.Cancel();
-        check = SenderCheck.Run(inputBox.Text);
+
+        // Forget the last email first, so its result can never be shown beside a new one
+        check = null;
+        try { check = SenderCheck.Run(inputBox.Text); }
+        catch (Exception error)
+        {
+            ShowView();
+            UpdateButtons();
+            lookupLabel.Text = reportLabel.Text = "";
+            throw new InvalidDataException("These headers have something this app can't read (" + error.GetType().Name + "), so the email was not checked. Don't trust it until you have checked it another way.");
+        }
         check?.AddLookups(known);
         reportLabel.Text = "";
         ShowVerdict();

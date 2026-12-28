@@ -47,7 +47,7 @@ class Redactor
         // Hide IDs first, because some contain a recipient's domain
         foreach (var header in new[] { "Message-ID", "In-Reply-To", "References", "X-Google-Original-Message-ID", "Resent-Message-ID" }.SelectMany(headers.Named))
             foreach (Match id in Regex.Matches(header.Start, @"[^\s<>]+@[^\s<>]+")) Hide(Regex.Escape(id.Value), "[message ID]");
-        foreach (var hop in check.Hops.Where(h => h.Id.Length > ShortId && !Regex.IsMatch(h.Id, @"^\d+(\.\d+)+$"))) Hide(Edge(hop.Id), "[server ID]");
+        foreach (var hop in check.Hops.Where(h => h.Id.Length > ShortId && !Regex.IsMatch(h.Id, @"^[0-9]+(\.[0-9]+)+$"))) Hide(Edge(hop.Id), "[server ID]");
         Hide(@"\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b", "[ID]");
 
         // Gmail's automatic forwarding writes the owner's address as sam+caf_=lee=example.com@gmail.com

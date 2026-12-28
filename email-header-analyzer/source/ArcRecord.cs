@@ -72,7 +72,7 @@ class ArcRecord
 
     static int ReadNumber(Header header)
     {
-        var match = Regex.Match(header.Start, @"(?:^|;)\s*i\s*=\s*(\d{1,2})\s*(?:;|$)");
+        var match = Regex.Match(header.Start, @"(?:^|;)\s*i\s*=\s*([0-9]{1,2})\s*(?:;|$)");
         return match.Success ? int.Parse(match.Groups[1].Value) : 0;
     }
 

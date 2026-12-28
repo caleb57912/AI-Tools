@@ -74,11 +74,13 @@ class EmailHeaders
         int indent = filled.Count == 0 ? 0 : filled.Min(l => l.Length - l.TrimStart().Length);
         if (indent > 0) lines = lines.Select(l => l.Length < indent ? "" : l.Substring(indent)).ToArray();
 
+        bool lostIndents = !lines.Any(l => l.Length > 0 && char.IsWhiteSpace(l[0]));
+
         var result = new EmailHeaders();
         StringBuilder value = null;
         foreach (var line in lines)
         {
-            if (IsHeaderStart(line) && !result.IsFilterField(line))
+            if (IsHeaderStart(line) && !result.IsFilterField(line) && !(lostIndents && result.IsSignedName(line, value)))
             {
                 result.Finish(value);
                 int colon = line.IndexOf(':');
@@ -100,6 +102,10 @@ class EmailHeaders
 
     // Microsoft's spam report wraps into lines such as CIP:192.0.2.1;CTRY:US that look like headers when copying loses their spaces
     bool IsFilterField(string line) => All.Count > 0 && All[All.Count - 1].Name.StartsWith("X-Forefront-Antispam-Report", StringComparison.OrdinalIgnoreCase) && Regex.IsMatch(line, @"^[A-Z]{2,5}:[^;]*;");
+
+    // A signature lists the headers it covers, such as h=Date:Subject:To: and then From:Sender; on the next line
+    bool IsSignedName(string line, StringBuilder value) => All.Count > 0 && Regex.IsMatch(All[All.Count - 1].Name, "^(DKIM-Signature|ARC-Message-Signature|X-Google-DKIM-Signature)$", RegexOptions.IgnoreCase)
+        && value.Length < 8000 && Regex.IsMatch(value.ToString(), @"(^|;)\s*h\s*=[^;]*$") && Regex.IsMatch(line, @"^[\w-]+(:[\w-]+)*:?\s*(;|$)");
 
     static bool IsHeaderStart(string line) => Regex.IsMatch(line, @"^[A-Za-z][A-Za-z0-9_\-.]*:(?!//)");
 }
@@ -131,6 +137,13 @@ static class HeaderText
             return encoding.GetString(bytes.ToArray());
         }
         catch (Exception error) when (error is ArgumentException || error is FormatException) { return word.Value; }
+    }
+
+    // Turn lookalike symbols such as wide letters into plain ones. Characters that aren't valid text would make that fail.
+    public static string Simplify(string text)
+    {
+        try { return Regex.Replace(text, "[\\p{Cs}\uFDD0-\uFDEF\uFFFE\uFFFF]", "").Normalize(NormalizationForm.FormKC); }
+        catch (ArgumentException) { return text; }
     }
 
     // Characters that flip the direction of text can disguise a name or address
@@ -195,7 +208,7 @@ static class HeaderText
 
     public static DateTimeOffset? ReadDate(string text)
     {
-        var match = Regex.Match(StripComments(text ?? ""), @"\b(\d{1,2})[\s-]+(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*[\s-]+(\d{4}|\d{2})\s+(\d{1,2}):(\d{2})(?::(\d{2}))?(?:\.\d+)?\s*([+-]\d{4}|[A-Za-z]{1,3})?", RegexOptions.IgnoreCase);
+        var match = Regex.Match(StripComments(text ?? ""), @"\b([0-9]{1,2})[\s-]+(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*[\s-]+([0-9]{4}|[0-9]{2})\s+([0-9]{1,2}):([0-9]{2})(?::([0-9]{2}))?(?:\.[0-9]+)?\s*([+-][0-9]{4}|[A-Za-z]{1,3})?", RegexOptions.IgnoreCase);
         if (!match.Success) return null;
         int number(int group) => match.Groups[group].Success ? int.Parse(match.Groups[group].Value, CultureInfo.InvariantCulture) : 0;
         int year = number(3), month = "janfebmaraprmayjunjulaugsepoctnovdec".IndexOf(match.Groups[2].Value.ToLowerInvariant(), StringComparison.Ordinal) / 3 + 1;

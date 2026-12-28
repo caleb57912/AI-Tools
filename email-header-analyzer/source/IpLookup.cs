@@ -109,12 +109,16 @@ class IpLookup
     async Task AskBlocklists(IpInfo info, Action changed, CancellationToken stop)
     {
         info.ListsAsked = true;
-        for (int i = 0; i < LookupSettings.BlocklistTries && !info.ListsDone; i++)
+
+        // Wait while RIPEstat is still working, but give up soon when it can't be reached
+        int failures = 0;
+        for (int i = 0; i < LookupSettings.BlocklistTries && !info.ListsDone && failures < 2; i++)
         {
             if (i > 0)
                 try { await Task.Delay(LookupSettings.BlocklistWait, stop); }
                 catch (OperationCanceledException) { AddFailed(info, "blocklists"); throw; }
             await Ask(info, "dns-blocklists", "blocklists", ReadBlocklists, changed, stop);
+            failures = info.Failed.Contains("blocklists") ? failures + 1 : 0;
         }
         if (!info.ListsDone) AddFailed(info, "blocklists");
         changed();
@@ -152,14 +156,14 @@ class IpLookup
         if (info.Owner == "") info.Owner = first(all, "org-name", "orgname");
         if (info.Owner == "") info.Owner = first(network, "descr", "netname");
         info.RegisteredIn = CountryName(first(network, "country") != "" ? first(network, "country") : first(all, "country"));
-        info.Since = Regex.Match(first(network, "regdate", "created"), @"^\d{4}-\d{2}-\d{2}").Value;
+        info.Since = Regex.Match(first(network, "regdate", "created"), @"^[0-9]{4}-[0-9]{2}-[0-9]{2}").Value;
         info.Registry = string.Join(", ", (Get(data, "authorities") as IEnumerable ?? new object[0]).OfType<string>().Take(3).Select(a => HeaderText.Clean(a).ToUpperInvariant()));
     }
 
     // Prefix length such as 24 in 8.8.8.0/24, worked out from the ends when only a range is given
     static int Size(string range)
     {
-        var slash = Regex.Match(range, @"/(\d+)");
+        var slash = Regex.Match(range, @"/([0-9]{1,3})");
         if (slash.Success) return int.Parse(slash.Groups[1].Value);
         var ends = range.Split('-').Select(e => IPAddress.TryParse(e.Trim(), out var ip) ? ip.GetAddressBytes() : null).ToList();
         if (ends.Count != 2 || ends[0] == null || ends[1] == null || ends[0].Length != ends[1].Length) return 0;
