@@ -352,6 +352,13 @@ X-Forefront-Antispam-Report: CIP:100.24.129.5;CTRY:US;SCL:-1;SFV:SKN;H:ipw.inkyp
             Is("A quoted address in a comment can't add a pass: " + trick, at("spf=pass (domain of \"" + trick + "\"@evil.example names 203.0.113.66) smtp.mailfrom=\"" + trick + "\"@evil.example; dmarc=none header.from=example.com") == Level.Warn);
         Is("A quoted bounce address belongs to the domain after the quotes", at("spf=pass smtp.mailfrom=\"a@example.com\"@evil.example") == Level.Warn);
         Is("A bounce domain written inside a comment doesn't count", at("spf=pass (domain of \"(x) smtp.mailfrom=a@example.com \"@evil.example) smtp.mailfrom=evil.example") == Level.Warn);
+        foreach (var claim in new[] { "dkim=pass header.d=example.com", "spf=fail smtp.mailfrom=evil.example; dmarc=pass header.from=example.com", "spf=pass smtp.mailfrom=example.com; dkim=fail" })
+        {
+            check = SenderCheck.Run("Authentication-Results: unknown.example; " + claim + "\n" + stranger + body);
+            Is("Results that aren't believed are never called proof: " + claim, check.Verdict == Level.Warn && !check.Findings.Any(f => f.Level == Level.Pass || f.Meaning.Contains("is proven") || f.Meaning.Contains("proves the same"))
+                && check.Findings.Where(f => (f.Check == "SPF" || f.Check == "DKIM") && f.Result == "fail").All(f => f.Level == Level.Warn));
+        }
+        Is("A believed DKIM match still explains an SPF fail", at("spf=fail smtp.mailfrom=evil.example; dkim=pass header.d=example.com") == Level.Pass);
         Is("The same results without tricks still pass", at("spf=pass (ok) smtp.mailfrom=\"a b\"@example.com") == Level.Pass);
 
         // Yahoo's and iCloud's layouts, rebuilt with made-up names

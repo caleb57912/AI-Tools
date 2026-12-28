@@ -454,12 +454,16 @@ class SenderCheck
 
         bool spfMatches = spf?.Result == "pass" && DomainList.SameOwner(spfDomain, fromDomain);
         bool dkimMatches = dkim?.Result == "pass" && DomainList.SameOwner(dkimDomain, fromDomain);
-        bool proven = dmarc?.Result == "pass" || spfMatches || dkimMatches;
+        bool matched = dmarc?.Result == "pass" || spfMatches || dkimMatches;
         bool overruled = compauth != null && compauth.Result != "fail";
 
         // After a relay, a pass can be about the relay instead of the server the email started at
         bool aboutRelay = relay != null && story != "";
         var good = believed && !aboutRelay ? Level.Pass : Level.Info;
+
+        // A matching pass proves the sender only when it is believed and is about the server the email started at
+        bool proven = matched && good == Level.Pass;
+        var claims = believed ? "" : "Not confirmed: ";
 
         if (!believed && !saved)
             Add(Level.Warn, "Who ran the checks", checkedBy, misplaced
@@ -471,7 +475,7 @@ class SenderCheck
         if (about != "" && fromDomain != "" && !DomainList.SameOwner(about, fromDomain))
         {
             Add(Level.Fail, "DMARC", "Checked a different address", "The provider checked " + about + ", but the email shows " + fromDomain + ".");
-            proven = false;
+            proven = matched = false;
         }
         else if (dmarc?.Result == "pass") Add(good, "DMARC", "pass", aboutRelay ? "This pass was recorded after a Microsoft 365 relay, so it doesn't prove the email came from " + fromDomain + ". See the First server row." : believed ? "The email really came from " + fromDomain + ". This proves the domain, not that the person or message is honest." : "This result says the email came from " + fromDomain + ", but it isn't confirmed.");
         else if (dmarc?.Result == "fail" && overruled)
@@ -479,19 +483,19 @@ class SenderCheck
         else if (dmarc?.Result == "fail")
         {
             Add(Level.Fail, "DMARC", "fail", "The email did not prove it came from " + fromDomain + ". It may be forged. Forwarding and mailing lists can also cause this.");
-            proven = false;
+            proven = matched = false;
         }
-        else if (proven) Add(good, "DMARC", dmarc == null ? "not checked" : dmarc.Result, "No DMARC pass was recorded, but " + (dkimMatches ? "the DKIM signature" : "SPF") + " matches " + fromDomain + (aboutRelay ? ". That was after a Microsoft 365 relay, so it proves nothing here." : ", which proves the same thing."));
+        else if (matched) Add(good, "DMARC", dmarc == null ? "not checked" : dmarc.Result, "No DMARC pass was recorded, but " + (dkimMatches ? "the DKIM signature" : "SPF") + " matches " + fromDomain + (aboutRelay ? ". That was after a Microsoft 365 relay, so it proves nothing here." : believed ? ", which proves the same thing." : ". That isn't confirmed, so it proves nothing."));
         else if (dmarc == null || dmarc.Result == "none") Add(Level.Warn, "DMARC", dmarc == null ? "not checked" : "none", "Nothing ties this email to " + (fromDomain == "" ? "its From address" : fromDomain) + ". The From address could be made up.");
         else Add(Level.Warn, "DMARC", dmarc.Result, "The check couldn't finish, so the From address isn't proven.");
 
         // Once the From address is proven, a miss on one of these two is normal
         if (spf == null) Add(proven ? Level.Info : Level.Warn, "SPF", "not checked", "SPF checks that the sending server is allowed to send for its domain.");
-        else if (spf.Result == "pass") Add(spfMatches ? good : Level.Info, "SPF", "pass", (aboutRelay ? "The relay" : "The sending server") + " is allowed to send for " + (spfDomain == "" ? "its domain" : spfDomain) + "." + (spfMatches ? "" : " That isn't the From domain, so on its own it proves nothing about the From address."));
-        else Add(proven ? Level.Info : spf.Result == "fail" && !overruled ? Level.Fail : Level.Warn, "SPF", spf.Result, DescribeSpf(spf.Result, spfDomain) + (proven ? " The From address is proven another way, so this is probably from forwarding or a mailing service." : ""));
+        else if (spf.Result == "pass") Add(spfMatches ? good : Level.Info, "SPF", "pass", claims + (aboutRelay ? "The relay" : "The sending server") + " is allowed to send for " + (spfDomain == "" ? "its domain" : spfDomain) + "." + (spfMatches ? "" : " That isn't the From domain, so on its own it proves nothing about the From address."));
+        else Add(proven ? Level.Info : spf.Result == "fail" && !overruled && !matched ? Level.Fail : Level.Warn, "SPF", spf.Result, DescribeSpf(spf.Result, spfDomain) + (proven ? " The From address is proven another way, so this is probably from forwarding or a mailing service." : matched ? " Another result says the From address is real, but nothing confirms it." : ""));
 
         if (dkim == null || dkim.Result == "none") Add(proven ? Level.Info : Level.Warn, "DKIM", dkim == null ? "not checked" : "none", "The email has no verified signature.");
-        else if (dkim.Result == "pass") Add(dkimMatches ? good : Level.Info, "DKIM", "pass", "Signed by " + (dkimDomain == "" ? "an unnamed domain" : dkimDomain) + ", and not changed since." + (aboutRelay && dkimMatches ? " The relay may have added this signature." : "") + (dkimMatches ? "" : " That isn't the From domain, so on its own it proves nothing about the From address."));
+        else if (dkim.Result == "pass") Add(dkimMatches ? good : Level.Info, "DKIM", "pass", claims + "Signed by " + (dkimDomain == "" ? "an unnamed domain" : dkimDomain) + ", and not changed since." + (aboutRelay && dkimMatches ? " The relay may have added this signature." : "") + (dkimMatches ? "" : " That isn't the From domain, so on its own it proves nothing about the From address."));
         else Add(proven ? Level.Info : Level.Warn, "DKIM", dkim.Result, "The signature" + (dkimDomain == "" ? "" : " from " + dkimDomain) + " could not be verified" + (dkim.Note == "" ? "" : " (" + dkim.Note + ")") + ". The email was changed on the way or the signature is wrong.");
 
         if (compauth?.Result == "fail" && dmarc?.Result != "fail") Add(Level.Fail, "Microsoft 365 check", "compauth=fail", "Microsoft's combined check says the sender isn't proven" + (compauth.Get("reason") == "" ? "" : " (reason " + compauth.Get("reason") + ")") + ".");
