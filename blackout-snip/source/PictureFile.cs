@@ -20,7 +20,7 @@ class PictureFile : ScrubFile
         { 0x013B, "Author" }, { 0x9C9D, "Author" }, { 0x8298, "Copyright" }, { 0x010E, "Description" }, { 0x9286, "Comment" }, { 0x9C9C, "Comment" },
         { 0x501B, "Preview thumbnail, which can show the picture before it was edited" }
     };
-    const int OrientationTag = 0x0112;
+    const int OrientationTag = 0x0112, SharpnessTag = 0x011A;
 
     // What each value of the "turn me" tag means. 0 is not used
     static readonly RotateFlipType[] Turns = { RotateFlipType.RotateNoneFlipNone, RotateFlipType.RotateNoneFlipNone, RotateFlipType.RotateNoneFlipX, RotateFlipType.Rotate180FlipNone, RotateFlipType.Rotate180FlipX, RotateFlipType.Rotate90FlipX, RotateFlipType.Rotate90FlipNone, RotateFlipType.Rotate270FlipX, RotateFlipType.Rotate270FlipNone };
@@ -59,6 +59,7 @@ class PictureFile : ScrubFile
             }
         }
         else if (details.IndexOf("exif", StringComparison.OrdinalIgnoreCase) >= 0) AddFound("Photo details, which can include GPS location, phone model and dates");
+        if (useWindowsReader && (text.StartsWith("RIFF") ? WebpSections(source).Any(section => section.Item1 == "ANIM") : new[] { "avis", "msf1", "hevc" }.Contains(text.Substring(8, 4)))) AddWarning("This is an animation. Only the first frame is kept.");
         if (text.Contains("http://ns.adobe.com/xap/")) AddFound("Adobe metadata, which can include edit history");
         if (details.Contains("Photoshop 3.0") || details.Contains("8BIM")) AddFound("Photoshop data");
         if (details.Contains("MPF\0")) AddFound("A second copy of the picture, such as a preview or depth map");
@@ -90,14 +91,20 @@ class PictureFile : ScrubFile
         {
             if (frames > 1) image.SelectActiveFrame(FrameDimension.Page, number);
 
+            // How sharply a page was scanned, which decides its size in the PDF
+            float across = image.HorizontalResolution, down = image.VerticalResolution;
+            bool sized = image.PropertyIdList.Contains(SharpnessTag) && across >= 50 && across <= 2400 && down >= 50 && down <= 2400, sideways = false;
+
             // Phones save photos sideways with a "turn me" tag. Turn the pixels, since the tag is removed.
             if (turnUpright && image.PropertyIdList.Contains(OrientationTag))
             {
                 int turn = image.GetPropertyItem(OrientationTag).Value[0];
                 if (turn == 0 && image.GetPropertyItem(OrientationTag).Value.Length > 1) turn = image.GetPropertyItem(OrientationTag).Value[1];
-                if (turn >= 1 && turn <= 8) image.RotateFlip(Turns[turn]);
+                if (turn >= 1 && turn <= 8) { image.RotateFlip(Turns[turn]); sideways = turn >= 5; }
             }
-            return Picture.FromImage(image);
+            var picture = Picture.FromImage(image);
+            if (sized) { picture.DotsAcross = sideways ? down : across; picture.DotsDown = sideways ? across : down; }
+            return picture;
         }
     }
 

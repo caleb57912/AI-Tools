@@ -29,8 +29,8 @@ class OfficeFile : ScrubFile
     };
 
     // Parts that are known to be ordinary content. Any other part gets a warning instead of being trusted.
-    const string Known = @"^\[Content_Types\]\.xml$|\.rels$|^word/(document|styles|stylesWithEffects|settings|webSettings|fontTable|numbering|footnotes|endnotes|header\d*|footer\d*)\.xml$|/theme/|/media/|/fonts/|/charts/|/diagrams/|/drawings/|/ink/" +
-        @"|^xl/(workbook|styles|sharedStrings|metadata)\.xml$|^xl/(worksheets|chartsheets|tables|richData)/|^ppt/(presentation|presProps|viewProps|tableStyles|changesInfos/.*|revisionInfo)\.xml$|^ppt/(slides|slideLayouts|slideMasters|notesSlides|notesMasters|handoutMasters)/";
+    const string Known = @"^\[Content_Types\]\.xml$|\.rels$|^word/(document\d*|styles|stylesWithEffects|settings|webSettings|fontTable|numbering|footnotes|endnotes|header\d*|footer\d*)\.xml$|/theme/|/media/|/fonts/|/charts/|/diagrams/|/drawings/|/ink/" +
+        @"|^xl/(workbook\d*|styles|sharedStrings|metadata)\.xml$|^xl/(worksheets|chartsheets|tables|richData)/|^ppt/(presentation\d*|presProps|viewProps|tableStyles|changesInfos/.*|revisionInfo)\.xml$|^ppt/(slides|slideLayouts|slideMasters|notesSlides|notesMasters|handoutMasters)/";
 
     // Parts that are fetched by number, so one that is no longer mentioned is a leftover
     const string Mentioned = "/(image|hyperlink|chart|chartEx|media|video|audio|oleObject|package|diagramData|diagramLayout|diagramQuickStyle|diagramColors)$";
@@ -38,9 +38,9 @@ class OfficeFile : ScrubFile
     // The kind each main part is given, because a file with macros or a template needs the plain kind once it is saved as .docx, .xlsx or .pptx
     static readonly Dictionary<string, string> PlainKinds = new Dictionary<string, string>
     {
-        { "/word/document.xml", "application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml" },
-        { "/xl/workbook.xml", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml" },
-        { "/ppt/presentation.xml", "application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml" }
+        { ".docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml" },
+        { ".xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml" },
+        { ".pptx", "application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml" }
     };
 
     // How many web addresses to name in a warning
@@ -49,6 +49,9 @@ class OfficeFile : ScrubFile
     const string Replacement = "\u2588\u2588\u2588\u2588\u2588";
     static readonly DateTimeOffset FileDate = new DateTimeOffset(1980, 1, 1, 0, 0, 0, TimeSpan.Zero);
     const long LargestUnpacked = 1024L * 1024 * 1024;
+
+    // The text parts take many times their size once they are read, so they get a smaller limit
+    const long LargestText = 200L * 1024 * 1024;
     // =====================================================
 
     static readonly XNamespace W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
@@ -61,13 +64,13 @@ class OfficeFile : ScrubFile
     readonly Dictionary<string, byte[]> parts = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
     readonly Dictionary<string, XDocument> documents = new Dictionary<string, XDocument>(StringComparer.OrdinalIgnoreCase);
     readonly List<string> sites = new List<string>();
-    readonly string extension;
+    readonly string extension, main;
 
     public override string CleanExtension => extension;
 
     public OfficeFile(byte[] source)
     {
-        long total = 0;
+        long total = 0, words = 0;
         try
         {
             using (var zip = new ZipArchive(new MemoryStream(source), ZipArchiveMode.Read))
@@ -80,15 +83,14 @@ class OfficeFile : ScrubFile
                         // Count what really comes out, because a trick file can lie about its size
                         var buffer = new byte[81920];
                         for (int count; (count = stream.Read(buffer, 0, buffer.Length)) > 0; memory.Write(buffer, 0, count))
-                            if ((total += count) > LargestUnpacked) throw new InvalidDataException("This file is too large to open here.");
+                            if ((total += count) > LargestUnpacked || IsXml(entry.FullName) && (words += count) > LargestText) throw new InvalidDataException("This file is too large to open here.");
                         parts[entry.FullName.Replace('\\', '/')] = memory.ToArray();
                     }
                 }
         }
-        catch (Exception problem) when (!(problem is OutOfMemoryException) && total <= LargestUnpacked) { throw new InvalidDataException("The file is damaged."); }
+        catch (Exception problem) when (!(problem is OutOfMemoryException) && total <= LargestUnpacked && words <= LargestText) { throw new InvalidDataException("The file is damaged."); }
 
-        extension = parts.ContainsKey("word/document.xml") ? ".docx" : parts.ContainsKey("xl/workbook.xml") ? ".xlsx" : parts.ContainsKey("ppt/presentation.xml") ? ".pptx" : null;
-        if (extension == null) throw new InvalidDataException("This zip file isn't a Word, Excel or PowerPoint file. Unzip it and open the files inside.");
+        if (!parts.ContainsKey("[Content_Types].xml") || !parts.ContainsKey("_rels/.rels")) throw new InvalidDataException("This zip file isn't a Word, Excel or PowerPoint file. Unzip it and open the files inside.");
         if (parts.ContainsKey("_xmlsignatures/origin.sigs")) AddFound("Digital signature. It stops being valid once a file changes, so it is removed");
         foreach (string name in parts.Keys.Where(IsXml).ToList())
             try
@@ -99,11 +101,16 @@ class OfficeFile : ScrubFile
                 using (var reader = XmlReader.Create(stream, new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null })) documents[name] = XDocument.Load(reader, LoadOptions.PreserveWhitespace);
             }
             catch (XmlException) { throw new InvalidDataException("A part inside the file could not be read (" + name + "). Open it in Office, save it again, then open that here."); }
-        if (!documents.ContainsKey("[Content_Types].xml")) throw new InvalidDataException("The file is damaged.");
+
+        // The front of the file says which part is the main one. It is nearly always word/document.xml, xl/workbook.xml or ppt/presentation.xml.
+        main = documents["_rels/.rels"].Root.Elements(Rels + "Relationship").Where(link => ((string)link.Attribute("Type") ?? "").EndsWith("/officeDocument")).Select(link => Resolve("_rels/.rels", link)).FirstOrDefault(name => name != null && documents.ContainsKey(name));
+        var root = main == null ? null : documents[main].Root.Name;
+        extension = root == null ? null : root.LocalName == "document" ? ".docx" : root.LocalName == "workbook" ? ".xlsx" : root.LocalName == "presentation" ? ".pptx" : null;
+        if (extension == null) throw new InvalidDataException("This isn't a Word, Excel or PowerPoint file that this app can read.");
 
         // The rare Strict format uses other names for everything, so nothing in it would be recognized
-        var main = documents[extension == ".docx" ? "word/document.xml" : extension == ".xlsx" ? "xl/workbook.xml" : "ppt/presentation.xml"].Root.Name.Namespace;
-        if (main != (extension == ".docx" ? W : extension == ".xlsx" ? X : P)) throw new InvalidDataException("This file uses Office's rare \"Strict\" format, which this app can't clean. In Office choose Save As, pick the ordinary " + extension + " type, then open that here.");
+        if (root.Namespace != (extension == ".docx" ? W : extension == ".xlsx" ? X : P)) throw new InvalidDataException("This file uses Office's rare \"Strict\" format, which this app can't clean. In Office choose Save As, pick the ordinary " + extension + " type, then open that here.");
+        if (!main.StartsWith(extension == ".docx" ? "word/" : extension == ".xlsx" ? "xl/" : "ppt/", StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("This file is put together in an unusual way. Open it in Office, save it under a new name, then open that here.");
         Clean();
     }
 
@@ -203,10 +210,19 @@ class OfficeFile : ScrubFile
                 foreach (var gone in cell.Descendants().Where(IsText)) gone.Value = "";
                 changes++;
             }
+            foreach (var table in root.Descendants(W + "tbl").Where(e => !e.Elements().Any(child => child.DescendantsAndSelf(W + "tr").Any())).ToList())
+            {
+                // Word needs at least one row in a table, and a paragraph at the end of every cell
+                var cell = table.Parent;
+                table.Remove();
+                if (cell.Name == W + "tc" && (cell.Elements().LastOrDefault() == null || cell.Elements().Last().Name != W + "p")) cell.Add(new XElement(W + "p"));
+            }
+            var deleted = root.Descendants(W + "p").Where(e => e.Elements(W + "pPr").Elements(W + "rPr").Elements().Any(mark => mark.Name == W + "del" || mark.Name == W + "moveFrom")).ToList();
             changes += RemoveAll(root, e => e.Name == W + "del" || e.Name == W + "moveFrom" || e.Name == W + "delText" || e.Name == W + "delInstrText");
             changes += RemoveAll(root, e => e.Name.Namespace == W && (e.Name.LocalName.EndsWith("PrChange") || e.Name.LocalName == "tblGridChange" || e.Name.LocalName == "numberingChange"));
             changes += RemoveAll(root, e => e.Name.Namespace == W && Regex.IsMatch(e.Name.LocalName, "^(moveFrom|moveTo|customXml(Ins|Del|MoveFrom|MoveTo))Range(Start|End)$|^cell(Ins|Del|Merge)$"));
             foreach (var added in root.Descendants().Where(e => e.Name == W + "ins" || e.Name == W + "moveTo").Reverse().ToList()) { added.ReplaceWith(added.Nodes()); changes++; }
+            foreach (var paragraph in deleted) JoinNext(paragraph);
             if (changes > 0) AddFound("Tracked changes, including deleted text");
 
             // Comment markers, hidden text and links to custom data
@@ -249,6 +265,28 @@ class OfficeFile : ScrubFile
         if (documents.Values.SelectMany(document => document.Descendants()).Any(e => (e.Name == W + "pStyle" || e.Name == W + "rStyle") && dark.Contains((string)e.Attribute(W + "val")))) AddWarning("Some text gets a black background from a named style. It was kept. Delete it in Word if it was meant to be hidden.");
     }
 
+    // Deleting the end of a paragraph joins what is left of it to the next one, the way Word does
+    static void JoinNext(XElement paragraph)
+    {
+        var settings = paragraph.Element(W + "pPr");
+        if (paragraph.Parent == null || settings != null && settings.Element(W + "sectPr") != null) return;
+        var next = paragraph.ElementsAfterSelf().FirstOrDefault();
+        var left = paragraph.Nodes().Where(node => node != settings).ToList();
+        if (next != null && next.Name == W + "p")
+        {
+            foreach (var node in left) node.Remove();
+            if (next.Element(W + "pPr") != null) next.Element(W + "pPr").AddAfterSelf(left);
+            else next.AddFirst(left);
+            paragraph.Remove();
+            return;
+        }
+
+        // Nothing to join. An empty one can go, unless it ends a cell or keeps two tables apart.
+        var before = paragraph.ElementsBeforeSelf().LastOrDefault();
+        bool ends = next == null || next.Name == W + "sectPr", splits = next != null && next.Name == W + "tbl" && before != null && before.Name == W + "tbl";
+        if (left.Count == 0 && !splits && (!ends || before != null && before.Name == W + "p")) paragraph.Remove();
+    }
+
     // Text covered by a black highlight or black shading is still there. Replace it.
     void RedactWord(XElement root)
     {
@@ -277,7 +315,7 @@ class OfficeFile : ScrubFile
     // ---------- Excel ----------
     void CleanExcel()
     {
-        var book = documents["xl/workbook.xml"].Root;
+        var book = documents[main].Root;
         if (RemoveAll(book, e => e.Name.LocalName == "absPath") > 0) AddFound("Folder path on your computer");
         if (RemoveAll(book, e => e.Name.LocalName == "fileSharing" || e.Name.LocalName == "documentId") > 0) AddFound("User names");
         RemoveAttributes(book, a => a.Name.LocalName == "documentId" || a.Name.LocalName == "codeName");
@@ -387,7 +425,7 @@ class OfficeFile : ScrubFile
     // ---------- PowerPoint ----------
     void CleanPowerPoint()
     {
-        var size = documents["ppt/presentation.xml"].Root.Element(P + "sldSz");
+        var size = documents[main].Root.Element(P + "sldSz");
         double slideWidth = Measure(size, "cx"), slideHeight = Measure(size, "cy");
         foreach (string name in parts.Keys.Where(name => Regex.IsMatch(name, @"^ppt/(tags/|changesInfos/|revisionInfo\.xml$)", RegexOptions.IgnoreCase)).ToList())
         {
@@ -397,6 +435,16 @@ class OfficeFile : ScrubFile
         foreach (string name in documents.Keys.Where(name => name.StartsWith("ppt/", StringComparison.OrdinalIgnoreCase) && !name.EndsWith(".rels")).ToList())
         {
             var root = documents[name].Root;
+            foreach (var pointer in root.Descendants().Where(e => e.Name.LocalName == "commentRel").ToList())
+            {
+                // Newer comments leave a pointer on the slide, inside a box made for it
+                var box = pointer.Parent;
+                pointer.Remove();
+                if (box.HasElements || box.Parent == null) continue;
+                var boxes = box.Parent;
+                box.Remove();
+                if (!boxes.HasElements) boxes.Remove();
+            }
             RemoveAll(root, e => e.Name.LocalName == "custDataLst" || e.Name.LocalName == "modifyVerifier");
             if (Regex.IsMatch(name, "^ppt/slides/", RegexOptions.IgnoreCase) && root.Attribute("show") != null && !IsYes(root.Attribute("show"))) AddWarning("Slide file " + Path.GetFileNameWithoutExtension(name) + " is hidden but still in the file. Delete it in PowerPoint if it's private.");
             if (Regex.IsMatch(name, "^ppt/slides/", RegexOptions.IgnoreCase) && slideWidth > 0 && root.Elements(P + "cSld").Elements(P + "spTree").Elements().Any(shape =>
@@ -440,8 +488,16 @@ class OfficeFile : ScrubFile
                 RemoveAll(run, e => e.Name.LocalName == "hlinkClick" || e.Name.LocalName == "hlinkMouseOver");
             }
 
+            // Pen strokes and older-style boxes can cover text too
+            if (Regex.IsMatch(name, "/ink/", RegexOptions.IgnoreCase))
+            {
+                if (RemoveAttributes(root, a => a.Name.LocalName == "timeString") > 0) AddFound("Date and time of pen drawings");
+                AddWarning("There are pen drawings. If one covers something, what is under it is STILL IN THE FILE. Save it as a PDF in Office and open that here instead.");
+            }
+            bool oldBox = root.Descendants().Any(e => e.Name.NamespaceName == "urn:schemas-microsoft-com:vml" && !new[] { "f", "false" }.Contains((string)e.Attribute("filled")) && Regex.IsMatch((string)e.Attribute("fillcolor") ?? "", "^(black|#000|#[0-2][0-9a-f][0-2][0-9a-f][0-2][0-9a-f])( |$)", RegexOptions.IgnoreCase));
+
             // A black shape can sit on top of text or a picture, and only its own size is known here
-            if (root.Descendants().Where(e => e.Name.LocalName == "spPr").Any(look => look.Elements(A + "solidFill").Elements().Any(IsBlackColor) ||
+            if (oldBox || root.Descendants().Where(e => e.Name.LocalName == "spPr").Any(look => look.Elements(A + "solidFill").Elements().Any(IsBlackColor) ||
                 !look.Elements().Any(e => e.Name.LocalName.EndsWith("Fill")) && look.Parent.Elements().Where(e => e.Name.LocalName == "style").Elements(A + "fillRef").Where(e => (string)e.Attribute("idx") != "0").Elements().Any(IsBlackColor)))
                 AddWarning("There is a black shape. Whatever is under it is STILL IN THE FILE. Save it as a PDF in Office and open that here instead.");
         }
@@ -605,7 +661,7 @@ class OfficeFile : ScrubFile
         {
             string name = (string)entry.Attribute("PartName");
             if (!parts.ContainsKey(name.TrimStart('/'))) entry.Remove();
-            else if (PlainKinds.ContainsKey(name)) entry.SetAttributeValue("ContentType", PlainKinds[name]);
+            else if (string.Equals(name.TrimStart('/'), main, StringComparison.OrdinalIgnoreCase)) entry.SetAttributeValue("ContentType", PlainKinds[extension]);
         }
         foreach (var entry in documents["[Content_Types].xml"].Root.Elements().Where(e => e.Attribute("Extension") != null).ToList())
             if (!parts.Keys.Any(name => name.EndsWith("." + (string)entry.Attribute("Extension"), StringComparison.OrdinalIgnoreCase))) entry.Remove();

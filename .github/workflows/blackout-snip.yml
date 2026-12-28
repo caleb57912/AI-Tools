@@ -13,9 +13,6 @@ on:
 permissions:
   contents: read
 
-env:
-  EXE: blackout-snip/bin/BlackoutSnip.exe
-
 defaults:
   run:
     shell: pwsh
@@ -24,8 +21,6 @@ jobs:
   test:
     runs-on: windows-latest
     timeout-minutes: 20
-    permissions:
-      contents: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -41,7 +36,7 @@ jobs:
 
       - name: Check that the app opens
         run: |
-          $app = Start-Process $env:EXE -PassThru
+          $app = Start-Process blackout-snip/bin/BlackoutSnip.exe -PassThru
           for ($i = 0; $i -lt 30 -and -not $app.HasExited -and -not $app.MainWindowTitle; $i++) { Start-Sleep 1; $app.Refresh() }
           if ($app.HasExited) { throw "The app closed on start with exit code $($app.ExitCode)." }
           $title = $app.MainWindowTitle
@@ -49,10 +44,32 @@ jobs:
           if ($title -notlike 'Blackout Snip*') { throw "The app window did not open. Title: '$title'" }
           "Opened: $title"
 
-      - name: Publish the download
+      - name: Hand the app to the publish job
         if: startsWith(github.ref, 'refs/tags/')
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: BlackoutSnip
+          path: blackout-snip/bin/BlackoutSnip.exe
+          if-no-files-found: error
+          retention-days: 1
+
+  # Kept apart, so nothing that builds or tests the app can change the repo or its releases
+  publish:
+    needs: test
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: windows-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: BlackoutSnip
+
+      - name: Publish the download
         env:
           GH_TOKEN: ${{ github.token }}
+          EXE: BlackoutSnip.exe
         run: |
           $version = $env:GITHUB_REF_NAME -replace '^blackout-snip-v', ''
           $built = (Get-Item $env:EXE).VersionInfo.FileVersion
@@ -69,5 +86,5 @@ jobs:
             ''
             "SHA-256 of ``BlackoutSnip.exe``: ``$hash``"
           ) | Set-Content notes.md
-          gh release create $env:GITHUB_REF_NAME $env:EXE --title "Blackout Snip $version" --notes-file notes.md --verify-tag
+          gh release create $env:GITHUB_REF_NAME $env:EXE --title "Blackout Snip $version" --notes-file notes.md --verify-tag --repo $env:GITHUB_REPOSITORY
           if ($LASTEXITCODE) { exit $LASTEXITCODE }

@@ -162,6 +162,21 @@ static class Tests
         return result.ToArray();
     }
 
+    // Give parts of a zip another name. Takes pairs of old and new beginnings.
+    static byte[] Rename(byte[] data, params string[] names)
+    {
+        var result = new MemoryStream();
+        using (var from = new ZipArchive(new MemoryStream(data)))
+        using (var to = new ZipArchive(result, ZipArchiveMode.Create, true))
+            foreach (var entry in from.Entries)
+            {
+                string name = entry.FullName;
+                for (int i = 0; i < names.Length; i += 2) if (name.StartsWith(names[i] + ".")) { name = names[i + 1] + name.Substring(names[i].Length); break; }
+                using (var input = entry.Open()) using (var output = to.CreateEntry(name).Open()) input.CopyTo(output);
+            }
+        return result.ToArray();
+    }
+
     static string Before(string text, string mark, string added) { int at = text.LastIndexOf(mark, StringComparison.Ordinal); return text.Substring(0, at) + added + text.Substring(at); }
     static byte[] Part(byte[] zip, string name) { using (var archive = new ZipArchive(new MemoryStream(zip))) using (var stream = archive.GetEntry(name).Open()) { var memory = new MemoryStream(); stream.CopyTo(memory); return memory.ToArray(); } }
     static string PartText(byte[] zip, string name) => Encoding.UTF8.GetString(Part(zip, name));
@@ -218,6 +233,28 @@ static class Tests
         Check("Word: the full version of a cropped drawing is gone", result.Problem == "" && !result.Text.Contains("drawing.svg") && !result.Text.Contains("svgBlip"));
         if (result.Problem == "") using (var sideways = new Bitmap(new MemoryStream(Part(result.Data, "word/media/sideways.jpg")))) Check("Word: a sideways photo isn't turned, and the right half is cut off", sideways.Width == 100 && sideways.Height == 100 && sideways.GetPixel(50, 50).R > 200);
 
+        // Word: whole paragraphs and a whole table deleted with Track Changes, ink, an older-style black box, and a main part with another name
+        string gone = "<w:rPr><w:del w:id=\"96\" w:author=\"x\"/></w:rPr>", cut = "<w:del w:id=\"97\" w:author=\"x\"><w:r><w:delText>SECRET</w:delText></w:r></w:del>";
+        byte[] renamed = EditZip(word, new Dictionary<string, Func<string, string>>
+        {
+            { "word/document.xml", body("<w:p><w:r><w:t>KEEP first</w:t></w:r></w:p><w:p><w:pPr>" + gone + "</w:pPr>" + cut + "</w:p><w:p><w:pPr>" + gone + "</w:pPr><w:r><w:t>KEEP joined </w:t></w:r>" + cut + "</w:p><w:p><w:pPr/><w:r><w:t>KEEP last</w:t></w:r></w:p>" +
+                "<w:tbl><w:tr><w:trPr><w:del w:id=\"98\" w:author=\"x\"/></w:trPr><w:tc><w:p>" + cut + "</w:p></w:tc></w:tr></w:tbl><w:p><w:r><w:pict><v:rect xmlns:v=\"urn:schemas-microsoft-com:vml\" fillcolor=\"black [3213]\"/></w:pict></w:r></w:p>") },
+            { "word/_rels/document.xml.rels", relations(relation("rId99", "customXml", "ink/ink1.xml")) }
+        }, new Dictionary<string, byte[]> { { "word/ink/ink1.xml", Encoding.ASCII.GetBytes("<ink xmlns=\"http://www.w3.org/2003/InkML\"><timestamp timeString=\"SECRET time\"/></ink>") } });
+        renamed = Rename(renamed, "word/document", "word/document2", "word/_rels/document", "word/_rels/document2");
+        renamed = EditZip(renamed, new Dictionary<string, Func<string, string>> { { "_rels/.rels", text => text.Replace("word/document.xml", "word/document2.xml") }, { "[Content_Types].xml", text => text.Replace("/word/document.xml", "/word/document2.xml") } });
+        result = Clean(".docx", renamed);
+        Check("Word: a main part with another name can be cleaned " + result.Problem, result.Problem == "" && !result.Text.Contains(Secret));
+        if (result.Problem == "")
+        {
+            var page = System.Xml.Linq.XDocument.Parse(PartText(result.Data, "word/document2.xml"));
+            var lines = page.Descendants().Where(e => e.Name.LocalName == "p").Select(e => e.Value).ToList();
+            Check("Word: deleted paragraphs are gone, and what is left of one joins the next", lines.IndexOf("KEEP joined KEEP last") == lines.IndexOf("KEEP first") + 1);
+            Check("Word: a deleted table is gone", !page.Descendants().Any(e => e.Name.LocalName == "tbl"));
+            Check("Word: pen drawings and older-style black boxes are pointed out", result.Warnings.Contains("pen drawings") && result.Warnings.Contains("black shape"));
+        }
+        Check("Office: a trick file that unpacks to too much text is refused", Clean(".docx", EditZip(word, new Dictionary<string, Func<string, string>>(), new Dictionary<string, byte[]> { { "word/big.xml", new byte[201 * 1024 * 1024] } })).Problem.Contains("too large"));
+
         // Excel: hidden the way LibreOffice writes it, and an old-style button with a line break
         result = Clean(".xlsx", EditZip(excel, new Dictionary<string, Func<string, string>> { { "xl/worksheets/sheet1.xml", text => System.Text.RegularExpressions.Regex.Replace(text, "hidden=\"1\"", "hidden=\"true\"") } },
             new Dictionary<string, byte[]> { { "xl/drawings/old.vml", Encoding.ASCII.GetBytes("<xml><div>one<br>two</div></xml>") } }));
@@ -243,10 +280,11 @@ static class Tests
         Func<string, string, string> run = (ink, words) => "<a:r><a:rPr>" + ink + "<a:highlight><a:srgbClr val=\"000000\"/></a:highlight><a:hlinkClick xmlns:r=\"" + Links + "\" r:id=\"rId98\" tooltip=\"" + words + "\"/></a:rPr><a:t>" + words + "</a:t></a:r>";
         result = Clean(".pptx", EditZip(slides, new Dictionary<string, Func<string, string>>
         {
-            { "ppt/slides/slide1.xml", text => Before(text, "</p:spTree>", "<p:sp><p:nvSpPr><p:cNvPr id=\"90\" name=\"x\"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x=\"-5000000\" y=\"0\"/><a:ext cx=\"1000\" cy=\"1000\"/></a:xfrm></p:spPr><p:txBody><a:bodyPr/><a:p>" + run("", "SECRET words") + run("<a:solidFill><a:srgbClr val=\"FFFFFF\"/></a:solidFill>", "KEEP white") + "</a:p></p:txBody></p:sp>") },
+            { "ppt/slides/slide1.xml", text => Before(Before(text, "</p:sld>", "<p:extLst><p:ext uri=\"x\"><c:commentRel xmlns:c=\"http://schemas.microsoft.com/office/powerpoint/2018/8/main\" xmlns:r=\"" + Links + "\" r:id=\"rId97\"/></p:ext></p:extLst>"), "</p:spTree>", "<p:sp><p:nvSpPr><p:cNvPr id=\"90\" name=\"x\"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x=\"-5000000\" y=\"0\"/><a:ext cx=\"1000\" cy=\"1000\"/></a:xfrm></p:spPr><p:txBody><a:bodyPr/><a:p>" + run("", "SECRET words") + run("<a:solidFill><a:srgbClr val=\"FFFFFF\"/></a:solidFill>", "KEEP white") + "</a:p></p:txBody></p:sp>") },
             { "ppt/slides/_rels/slide1.xml.rels", relations(relation("rId98", "hyperlink", "https://keep.example/")) }
         }));
         Check("PowerPoint: text under black is gone, light text on black is kept " + result.Problem, result.Problem == "" && !result.Text.Contains(Secret) && result.Text.Contains("KEEP white"));
+        Check("PowerPoint: the pointer to a removed comment is gone", result.Problem == "" && !PartText(result.Data, "ppt/slides/slide1.xml").Contains("commentRel"));
         Check("PowerPoint: something outside the slide is pointed out", result.Warnings.Contains("outside the slide"));
         Check("PowerPoint: an ordinary slide isn't", !Clean(".pptx", slides).Warnings.Contains("outside the slide"));
     }
@@ -292,8 +330,8 @@ static class Tests
         byte[] dashcam = video.Take(end).Concat(Encoding.ASCII.GetBytes("freeGPS SECRET")).Concat(video.Skip(end)).ToArray();
         BigEndian(dashcam, data, end + 14 - data);
         result = Clean(".mov", dashcam);
-        Check("Video: dashcam records in the video data are gone " + result.Problem, result.Problem == "" && !result.Text.Contains("freeGPS") && result.Found.Contains("dashcams"));
-        Check("Video: ordinary video has no such records", !Clean(".mov", video).Found.Contains("dashcams"));
+        Check("Video: dashcam records in the video data are gone " + result.Problem, result.Problem == "" && !result.Text.Contains("freeGPS") && result.Found.Contains("between the sound"));
+        Check("Video: ordinary video has no such records", !Clean(".mov", video).Found.Contains("between the sound"));
         byte[] titles = (byte[])video.Clone();
         Encoding.ASCII.GetBytes("sbtl").CopyTo(titles, IndexOf(titles, "mhlrmeta") + 4);
         result = Clean(".mov", titles);
@@ -301,6 +339,12 @@ static class Tests
         place.CopyTo(titles, Encoding.GetEncoding(28591).GetString(titles).IndexOf("SECRET location track", StringComparison.Ordinal));
         result = Clean(".mov", titles);
         Check("Video: subtitles that hold a location are gone " + result.Problem, place.Length == sample.Length && result.Problem == "" && !result.Text.Contains(Secret) && !result.Text.Contains("12.34567"));
+
+        // clip.mov has a note from its encoder in the first frame, stored the way Tesla dashcams store location
+        Check("Video: notes inside the frames are gone", Encoding.ASCII.GetString(video).Contains("x264 - core") && !Clean(".mov", video).Text.Contains("x264 - core"));
+        byte[] deep = new byte[0];
+        for (int i = 0; i < 300; i++) deep = Box("minf", deep);
+        Check("Video: a trick file with endless folders is refused", Clean(".mov", Box("moov", deep)).Problem.Contains("damaged"));
         byte[] pieces = video.Concat(Box("moof", new byte[0])).ToArray();
         Check("Video: a data track that can't be blanked safely is refused", Clean(".mov", pieces).Problem.Contains("invisible data track"));
     }
@@ -319,6 +363,9 @@ static class Tests
         string path = Path.Combine(Path.GetTempPath(), "blackout-snip-test-" + Guid.NewGuid().ToString("N") + ".pdf");
         PdfWriter.Write(path, 2, page => Sample("page", page), page => { }, CancellationToken.None);
         byte[] pdf = File.ReadAllBytes(path);
+        File.Delete(path);
+        PdfWriter.Write(path, 1, page => { var picture = Sample("page", page); picture.DotsAcross = 300; picture.DotsDown = 100; return picture; }, page => { }, CancellationToken.None);
+        Check("PDF: a scanned page keeps its real size", Encoding.ASCII.GetString(File.ReadAllBytes(path)).Contains("MediaBox[0 0 72 144]"));
         File.Delete(path);
         Check("PDF check: a clean file passes", PdfWriter.FindProblem(pdf, 2) == null);
         Check("PDF check: a missing page is caught", PdfWriter.FindProblem(pdf, 3) != null);

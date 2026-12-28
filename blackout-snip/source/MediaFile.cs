@@ -20,6 +20,10 @@ class MediaFile : ScrubFile
     const string LocationText = @"\bGPS\b|latitude|longitude|\d{1,3}\.\d{4,}";
     const int MostText = 1 << 20;
 
+    // Real videos nest fewer than 10 folders
+    const int DeepestFolder = 16;
+    const int LargestNote = 1 << 20;
+
     // Parts a player needs inside those folders. Anything else is blanked, such as the location some dashcams store.
     static readonly string[] VideoParts = { "mvhd", "iods", "mvex", "tkhd", "tref", "tapt", "load", "clip", "matt", "imap", "mdhd", "hdlr", "elng", "vmhd", "smhd", "nmhd", "sthd", "hmhd", "gmhd", "dref", "stsd", "stts", "ctts", "cslg", "stss", "stps", "stsc", "stsz", "stz2", "stco", "co64", "sdtp", "sbgp", "sgpd", "subs", "saiz", "saio", "stdp", "padb", "stsh", "elst", "mehd", "trex", "leva", "mfhd", "tfhd", "tfdt", "trun", "pssh", "senc", "ctab" };
 
@@ -36,6 +40,9 @@ class MediaFile : ScrubFile
     Kind kind;
     bool inFragments;
     readonly string source;
+    // A change to make while copying: new bytes, or zeros when Data is empty
+    struct Patch { public long Start, Length; public byte[] Data; }
+    readonly List<Patch> patches = new List<Patch>();
     readonly List<Piece> keep = new List<Piece>();
 
     public static bool IsMedia(string start, string extension) =>
@@ -51,7 +58,7 @@ class MediaFile : ScrubFile
             if (kind == Kind.Mp3) ReadMp3(file);
             else if (kind == Kind.Wav) ReadWav(file);
             else if (kind == Kind.Flac) ReadFlac(file, 0);
-            else CleanMp4(file, false);
+            else CleanMp4(file);
         }
         AddWarning("Watch or listen to it first. This removes hidden details, not what you can see or hear.");
     }
@@ -68,6 +75,7 @@ class MediaFile : ScrubFile
             if (kind == Kind.Wav) WriteText(output, "RIFF\0\0\0\0WAVE");
             if (kind == Kind.Flac) WriteText(output, "fLaC");
             var buffer = new byte[1 << 20];
+            int patch = 0;
             for (int i = 0; i < pieces.Count; i++)
             {
                 long pieceStart = output.Position;
@@ -77,6 +85,16 @@ class MediaFile : ScrubFile
                     cancel.ThrowIfCancellationRequested();
                     int count = input.Read(buffer, 0, (int)Math.Min(left, buffer.Length));
                     if (count == 0) throw new InvalidDataException("The file ended early.");
+
+                    // Make the planned changes before anything is written, so private data never reaches the new file
+                    long at = input.Position - count;
+                    while (patch < patches.Count && patches[patch].Start + patches[patch].Length <= at) patch++;
+                    for (int next = patch; next < patches.Count && patches[next].Start < at + count; next++)
+                    {
+                        long from = Math.Max(at, patches[next].Start), to = Math.Min(at + count, patches[next].Start + patches[next].Length);
+                        if (patches[next].Data == null) Array.Clear(buffer, (int)(from - at), (int)(to - from));
+                        else Array.Copy(patches[next].Data, from - patches[next].Start, buffer, from - at, to - from);
+                    }
                     output.Write(buffer, 0, count);
                     left -= count;
                     done += count;
@@ -88,7 +106,6 @@ class MediaFile : ScrubFile
                 if (kind == Kind.Wav && output.Length % 2 == 1) output.WriteByte(0);
             }
             if (kind == Kind.Wav) { output.Position = 4; output.Write(BitConverter.GetBytes((uint)(output.Length - 8)), 0, 4); }
-            if (kind == Kind.Mp4) CleanMp4(output, true);
         }
     }
 
@@ -219,65 +236,69 @@ class MediaFile : ScrubFile
     }
 
     // ---------- MP4 and MOV: nested boxes. Tags are blanked in place so the video data doesn't move. ----------
-    void CleanMp4(Stream file, bool apply)
+    void CleanMp4(Stream file)
     {
         var top = ReadBoxes(file, 0, file.Length);
         if (!top.Any(box => box.Name == "moov")) throw new InvalidDataException("The video is incomplete or damaged.");
         inFragments = top.Any(box => box.Name == "moof");
-        CleanGaps(file, top, apply);
+        CleanGaps(file, top);
+        foreach (var movie in top.Where(box => box.Name == "moov"))
+            foreach (var track in ReadBoxes(file, movie.Body, movie.End).Where(box => box.Name == "trak" && TrackKind(file, box) == "vide")) CleanFrames(file, track);
         foreach (var box in top)
-            if (!VideoTopLevel.Contains(box.Name)) Blank(file, box, apply);
+            if (!VideoTopLevel.Contains(box.Name)) Blank(file, box);
             else if (box.Name == "moov" || box.Name == "moof")
             {
-                if (!apply) FindTrims(file, box);
-                CleanFolder(file, box, apply);
+                FindTrims(file, box);
+                CleanFolder(file, box, 0);
             }
+        SortPatches();
     }
 
-    void CleanFolder(Stream file, Box folder, bool apply)
+    void CleanFolder(Stream file, Box folder, int depth)
     {
+        if (depth > DeepestFolder) throw new InvalidDataException("The video is damaged.");
         foreach (var box in ReadBoxes(file, folder.Body, folder.End))
         {
             if (box.Name == "cmov") throw new InvalidDataException("This older kind of compressed video isn't supported.");
             if (box.Name == "trak" && IsDataTrack(file, box))
             {
-                BlankSamples(file, box, apply);
-                Blank(file, box, apply);
+                BlankSamples(file, box);
+                Blank(file, box);
             }
-            else if (VideoTags.Contains(box.Name)) Blank(file, box, apply);
+            else if (VideoTags.Contains(box.Name)) Blank(file, box);
             else if (box.Name == "mvhd" || box.Name == "tkhd" || box.Name == "mdhd")
             {
                 // Created and changed dates come right after the version number
                 int size = ReadBytes(file, box.Body, 1)[0] == 1 ? 16 : 8;
-                if (ReadBytes(file, box.Body + 4, size).Any(value => value != 0)) { AddFound("Dates it was recorded and changed"); Zero(file, box.Body + 4, size, apply); }
+                if (ReadBytes(file, box.Body + 4, size).Any(value => value != 0)) { AddFound("Dates it was recorded and changed"); Zero(file, box.Body + 4, size); }
             }
             else if (box.Name == "hdlr")
             {
                 // The name of the device's recording software follows the first 24 bytes
                 long size = box.End - box.Body - 24;
-                if (size > 0 && ReadBytes(file, box.Body + 24, (int)size).Any(value => value != 0)) { AddFound("Name of the recording software"); Zero(file, box.Body + 24, size, apply); }
+                if (size > 0 && ReadBytes(file, box.Body + 24, (int)size).Any(value => value != 0)) { AddFound("Name of the recording software"); Zero(file, box.Body + 24, size); }
             }
-            else if (box.Name == "stsd") CleanFormats(file, box, apply);
-            else if (box.Name == "dref") CleanPaths(file, box, apply);
-            else if (VideoFolders.Contains(box.Name)) CleanFolder(file, box, apply);
-            else if (!VideoParts.Contains(box.Name)) Blank(file, box, apply);
+            else if (box.Name == "stsd") CleanFormats(file, box);
+            else if (box.Name == "dref") CleanPaths(file, box);
+            else if (VideoFolders.Contains(box.Name)) CleanFolder(file, box, depth + 1);
+            else if (!VideoParts.Contains(box.Name)) Blank(file, box);
         }
     }
 
     // Each video format entry has room for a 32-byte name, which action cameras fill with their brand
-    void CleanFormats(Stream file, Box formats, bool apply)
+    void CleanFormats(Stream file, Box formats)
     {
         foreach (var entry in ReadBoxes(file, formats.Body + 8, formats.End))
         {
             if (entry.End - entry.Start < 86 || Number(file, entry.Start + 48, 2) != 1 || Number(file, entry.Start + 36, 4) != 0x00480000) continue;
             if (ReadBytes(file, entry.Start + 50, 32).All(value => value == 0)) continue;
             AddFound("Name of the recording software");
-            Zero(file, entry.Start + 50, 32, apply);
+            Zero(file, entry.Start + 50, 32);
         }
     }
 
     // A track says which file it plays from. That can be a full path, even when the answer is "this one".
-    void CleanPaths(Stream file, Box paths, bool apply)
+    void CleanPaths(Stream file, Box paths)
     {
         foreach (var entry in ReadBoxes(file, paths.Body + 8, paths.End))
         {
@@ -285,7 +306,7 @@ class MediaFile : ScrubFile
             if (start >= entry.End || IsZero(file, start, entry.End)) continue;
             if ((Number(file, entry.Body, 4) & 1) == 0) throw new InvalidDataException("This video plays from another file on your computer. Export it as one complete video, then open that here.");
             AddFound("Folder path of the original recording");
-            Zero(file, start, entry.End - start, apply);
+            Zero(file, start, entry.End - start);
         }
     }
 
@@ -324,13 +345,13 @@ class MediaFile : ScrubFile
     }
 
     // Blank what an invisible track recorded, which is stored among the video data
-    void BlankSamples(Stream file, Box track, bool apply)
+    void BlankSamples(Stream file, Box track)
     {
         AddFound("Invisible data track (can hold location and motion)");
         if (inFragments) throw new InvalidDataException("This video has an invisible data track, stored in a way that can't be removed safely. Export it as a new video from a video editor, then open that here.");
         var samples = Samples(file, track);
         if (samples == null) throw new InvalidDataException("An invisible data track could not be read, so it can't be removed safely.");
-        foreach (var piece in samples) Zero(file, piece.Start, piece.Length, apply);
+        foreach (var piece in samples) Zero(file, piece.Start, piece.Length);
     }
 
     // Where a track keeps its sound, pictures or text in the file, or null if that can't be worked out
@@ -386,8 +407,140 @@ class MediaFile : ScrubFile
         return false;
     }
 
+    // The common video formats (H.264 and H.265) have room for notes inside every frame. Newer Tesla dashcams keep location there.
+    void CleanFrames(Stream file, Box track)
+    {
+        var formats = Find(file, track, "mdia", "minf", "stbl", "stsd");
+        if (formats.Name == null) return;
+        foreach (var entry in ReadBoxes(file, formats.Body + 8, formats.End))
+        {
+            var setup = entry.End - entry.Start <= 86 ? new Box() : ReadBoxes(file, entry.Start + 86, entry.End).FirstOrDefault(box => box.Name == "avcC" || box.Name == "hvcC");
+            bool newer = setup.Name == "hvcC";
+            var chunks = setup.Name == null || inFragments ? null : Samples(file, track);
+            if (chunks == null || setup.End - setup.Body < (newer ? 23 : 7))
+            {
+                AddWarning("This app can't look for notes inside the frames of this kind of video (" + Printable(entry.Name) + "). Some dashcams keep location there. To be sure, export it as a new H.264 video from a video editor, then open that here.");
+                continue;
+            }
+            int width = (ReadBytes(file, setup.Body + (newer ? 21 : 4), 1)[0] & 3) + 1;
+            bool readable = chunks.All(chunk => CleanNotes(file, chunk.Start, chunk.Start + chunk.Length, width, newer));
+
+            // H.265 can keep the same notes in its setup too
+            if (newer)
+            {
+                long position = setup.Body + 23;
+                for (int lists = ReadBytes(file, setup.Body + 22, 1)[0]; lists > 0 && position + 3 <= setup.End; lists--)
+                {
+                    long count = Number(file, position + 1, 2), end = position + 3;
+                    for (; count > 0 && end + 2 <= setup.End; count--) end += 2 + Number(file, end, 2);
+                    if (end > setup.End) { readable = false; break; }
+                    readable &= CleanNotes(file, position + 3, end, 2, true);
+                    position = end;
+                }
+            }
+            if (!readable) AddWarning("Some frames of this video could not be read, so notes inside them were kept. Some dashcams keep location there. To be sure, export it as a new video from a video editor, then open that here.");
+        }
+    }
+
+    // Walk through the units of a stretch of video. Each one starts with its length. Returns false if they don't add up.
+    bool CleanNotes(Stream file, long position, long end, int width, bool newer)
+    {
+        int header = newer ? 2 : 1;
+        while (position < end)
+        {
+            if (position + width > end) return false;
+            long length = Number(file, position, width);
+            position += width;
+            if (position + length > end) return false;
+            if (length > header)
+            {
+                int first = ReadBytes(file, position, 1)[0], type = newer ? first >> 1 & 0x3F : first & 0x1F;
+                if (newer ? type == 39 || type == 40 : type == 6)
+                {
+                    if (length > LargestNote) return false;
+                    byte[] unit = ReadBytes(file, position, (int)length), clean = WithoutNotes(unit, header);
+                    if (clean != null)
+                    {
+                        patches.Add(new Patch { Start = position, Length = length, Data = clean });
+                        AddFound("Notes hidden inside the video frames (camera or software details, and location on some dashcams)");
+                    }
+                }
+            }
+            position += length;
+        }
+        return true;
+    }
+
+    // Rebuild one unit of notes at the same size, with free-form notes swapped for the format's own filler. Returns null when it has none.
+    static byte[] WithoutNotes(byte[] unit, int header)
+    {
+        // The format slips in a 3 after two zeros, which isn't part of the note
+        var plain = new List<byte>();
+        for (int i = header, zeros = 0; i < unit.Length; i++)
+        {
+            if (zeros >= 2 && unit[i] == 3) { zeros = 0; continue; }
+            zeros = unit[i] == 0 ? zeros + 1 : 0;
+            plain.Add(unit[i]);
+        }
+        var kept = new List<byte>();
+        bool found = false, whole = true;
+        for (int at = 0; at < plain.Count && !(plain[at] == 0x80 && plain.Skip(at + 1).All(value => value == 0));)
+        {
+            int start = at, type = 0, size = 0;
+            while (at < plain.Count && plain[at] == 0xFF) { type += 255; at++; }
+            if (at < plain.Count) type += plain[at++];
+            while (at < plain.Count && plain[at] == 0xFF) { size += 255; at++; }
+            if (at < plain.Count) size += plain[at++];
+            if (at + size > plain.Count) { found = true; whole = false; break; }
+
+            // Type 5 is anything a maker likes. Type 4 is too, except for the brightness details that HDR10+ screens use.
+            bool brightness = type == 4 && size > 6 && plain[at] == 0xB5 && plain[at + 1] == 0 && plain[at + 2] == 0x3C && plain[at + 3] == 0 && plain[at + 4] == 1 && plain[at + 5] == 4;
+            if (type == 5 || type == 4 && !brightness) found = true;
+            else kept.AddRange(plain.GetRange(start, at + size - start));
+            at += size;
+        }
+        if (!found) return null;
+        byte[] result = whole ? Fill(unit, header, kept) : null;
+        return result ?? Fill(unit, header, new List<byte>()) ?? unit.Take(header).Concat(Enumerable.Repeat((byte)0xFF, unit.Length - header)).ToArray();
+    }
+
+    // Header, filler, the notes to keep, then an end mark, at exactly the old length. Returns null if it can't be made to fit.
+    static byte[] Fill(byte[] unit, int header, List<byte> kept)
+    {
+        int room = unit.Length - header - 1 - Escape(kept).Count;
+        var body = new List<byte>();
+        while (room > 0)
+        {
+            // Lengths take one extra byte for every 255, so one size in each 257 needs a small piece first
+            int size = room - 2 - (room - 2) / 256;
+            if (size < 0) return null;
+            if (2 + size / 255 + size != room) size = 1;
+            body.Add(3);
+            for (int left = size; ; left -= 255) { if (left < 255) { body.Add((byte)left); break; } body.Add(255); }
+            body.AddRange(Enumerable.Repeat((byte)0xFF, size));
+            room -= 2 + size / 255 + size;
+        }
+        body.AddRange(kept);
+        body.Add(0x80);
+        var result = unit.Take(header).Concat(Escape(body)).ToArray();
+        return result.Length == unit.Length ? result : null;
+    }
+
+    static List<byte> Escape(List<byte> plain)
+    {
+        var result = new List<byte>();
+        int zeros = 0;
+        foreach (byte value in plain)
+        {
+            if (zeros >= 2 && value <= 3) { result.Add(3); zeros = 0; }
+            result.Add(value);
+            zeros = value == 0 ? zeros + 1 : 0;
+        }
+        return result;
+    }
+
     // Everything in the video data that no track uses. Dashcams keep location records there, and editors leave old recordings.
-    void CleanGaps(Stream file, List<Box> top, bool apply)
+    void CleanGaps(Stream file, List<Box> top)
     {
         var used = new List<Piece>();
         foreach (var movie in top.Where(box => box.Name == "moov"))
@@ -406,7 +559,7 @@ class MediaFile : ScrubFile
                 if (piece.Start > position && !IsZero(file, position, piece.Start))
                 {
                     AddFound("Data between the sound and pictures that no player shows (dashcams keep location there)");
-                    Zero(file, position, piece.Start - position, apply);
+                    Zero(file, position, piece.Start - position);
                 }
                 position = Math.Max(position, piece.Start + piece.Length);
             }
@@ -414,15 +567,13 @@ class MediaFile : ScrubFile
     }
 
     // Turn a box into empty filler of the same size
-    void Blank(Stream file, Box box, bool apply)
+    void Blank(Stream file, Box box)
     {
         bool filler = box.Name == "free" || box.Name == "skip";
         if (filler && IsZero(file, box.Body, box.End)) return;
         if (box.Name != "trak") AddFound(filler ? "Leftover data in unused space" : box.Name == "udta" || box.Name == "meta" ? "Tags (can include GPS location, phone model and title)" : "Extra data \"" + Printable(box.Name) + "\"");
-        if (!apply) return;
-        file.Position = box.Start + 4;
-        WriteText(file, "free");
-        Zero(file, box.Body, box.End - box.Body, true);
+        patches.Add(new Patch { Start = box.Start + 4, Length = 4, Data = Latin.GetBytes("free") });
+        Zero(file, box.Body, box.End - box.Body);
     }
 
     static List<Box> ReadBoxes(Stream file, long position, long end)
@@ -476,12 +627,26 @@ class MediaFile : ScrubFile
         return true;
     }
 
-    static void Zero(Stream file, long start, long length, bool apply)
+    void Zero(Stream file, long start, long length)
     {
-        if (!apply) return;
         if (start < 0 || length < 0 || start + length > file.Length) throw new InvalidDataException("The video is damaged.");
-        file.Position = start;
-        for (var blank = new byte[65536]; length > 0; length -= blank.Length) file.Write(blank, 0, (int)Math.Min(blank.Length, length));
+        if (length > 0) patches.Add(new Patch { Start = start, Length = length });
+    }
+
+    // Put the planned changes in order, with no overlaps
+    void SortPatches()
+    {
+        var sorted = new List<Patch>();
+        long end = 0;
+        foreach (var patch in patches.OrderBy(patch => patch.Start))
+        {
+            long skip = Math.Max(0, end - patch.Start);
+            if (skip >= patch.Length) continue;
+            sorted.Add(new Patch { Start = patch.Start + skip, Length = patch.Length - skip, Data = patch.Data == null ? null : patch.Data.Skip((int)skip).ToArray() });
+            end = patch.Start + patch.Length;
+        }
+        patches.Clear();
+        patches.AddRange(sorted);
     }
 
     static void WriteText(Stream file, string text) => file.Write(Latin.GetBytes(text), 0, text.Length);

@@ -31,6 +31,9 @@ class Picture : IDisposable
 
     public int Width { get; private set; }
     public int Height { get; private set; }
+
+    // Pixels per inch, for the size of a page in a PDF
+    public double DotsAcross = PdfWriter.DotsPerInch, DotsDown = PdfWriter.DotsPerInch;
     public Bitmap Image { get; private set; }
     public Rectangle Bounds => new Rectangle(0, 0, Width, Height);
 

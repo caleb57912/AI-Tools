@@ -41,7 +41,7 @@ static class PdfWriter
                 using (var page = makePage(i))
                 {
                     int first = 3 + i * 3;
-                    string width = Points(page.Width), height = Points(page.Height);
+                    string width = Points(page.Width, page.DotsAcross), height = Points(page.Height, page.DotsDown);
                     begin(first);
                     text("<</Type/Page/Parent 2 0 R/MediaBox[0 0 " + width + " " + height + "]/Resources<</XObject<</P " + (first + 1) + " 0 R>>>>/Contents " + (first + 2) + " 0 R>>\nendobj\n");
 
@@ -78,7 +78,7 @@ static class PdfWriter
         return -1;
     }
 
-    static string Points(int pixels) => (pixels * 72.0 / DotsPerInch).ToString("0.##", CultureInfo.InvariantCulture);
+    static string Points(int pixels, double dotsPerInch) => (pixels * 72.0 / dotsPerInch).ToString("0.##", CultureInfo.InvariantCulture);
 
     // Join the picture data sections of a PNG file
     static byte[] PictureData(byte[] png)
