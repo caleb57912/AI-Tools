@@ -117,6 +117,7 @@ static partial class Tests
         // Loading can finish before the viewer is on screen
         using (var early = new ViewerPanel(form.Studies, form.Studies.Items.Where(i => i.StudyText.Contains("PRIOR")).ToList(), form)) { Thread.Sleep(1500); Ok("Images show even when they load before the window is ready", Until(() => early.Views[0].Stack != null, 5000)); }
         view.Load(view.Cards.First(c => c.Items[0].StudyText.Contains("PRIOR")).Uid, view.Views[0]); form.ShowList(); Pump(800); Ok("Leaving in the middle of loading is safe", form.Page is StudyListPanel); 
+        EdgeWindows();
         // Practice scans
         form.ShowList(); PracticeScan picked = null; During(() => picked = PracticeScan.Choose(form), f => { Ok("The practice window lists every scan", PracticeScan.All.All(p => All(f).OfType<Button>().Any(b => b.Text == p.Title))); Shoot("practice", f); return Press("Head MRI")(f); }); Ok("Clicking one picks it", picked != null && picked.Folder == "mri");
         During(() => Click(form.Page, "Try a practice scan"), Press("Skin photo")); Ok("The button on the start page opens one", form.Page is ViewerPanel && form.Studies.Items.Any(i => i.Practice && i.Modality == "XC"));

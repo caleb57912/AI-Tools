@@ -277,8 +277,13 @@ static class DicomNames
 00400260|SQ|Performed Protocol Code Sequence
 00400275|SQ|Request Attributes Sequence
 00400318|CS|Organ Exposed
+004008EA|SQ|Measurement Units Code Sequence
 0040A040|CS|Value Type
 0040A043|SQ|Concept Name Code Sequence
+0040A120|DT|DateTime
+0040A121|DA|Date
+0040A122|TM|Time
+0040A123|PN|Person Name
 0040A124|UI|UID
 0040A160|UT|Text Value
 0040A168|SQ|Concept Code Sequence
@@ -303,6 +308,7 @@ static class DicomNames
 60000015|IS|Number of Frames in Overlay
 60000040|CS|Overlay Type
 60000050|SS|Overlay Origin
+60000051|US|Image Frame Origin
 60000100|US|Overlay Bits Allocated
 60000102|US|Overlay Bit Position
 60003000|OW|Overlay Data

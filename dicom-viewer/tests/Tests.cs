@@ -29,7 +29,7 @@ static partial class Tests
         // Groups don't depend on each other, so they can run at the same time in different folders
         string only = args.Length > 1 && args[1] != "visible" ? args[1] : "all"; Func<string, bool> run = g => only == "all" || only == g;
         if (run("opening")) { Part("Opening", Opening); Part("Saved measurements", Saving); }
-        if (run("images")) { Part("DICOM reading", Reading); Part("Compressed images", Codecs); Part("JPEG 2000", Wavelets); Part("Picture and measurements", Pictures); Part("PET, colors, scale and cine", Extras); Part("MPR", MprTests); }
+        if (run("images")) { Part("DICOM reading", Reading); Part("Compressed images", Codecs); Part("JPEG 2000", Wavelets); Part("JPEG and JPEG-LS from other software", EdgeCodecs); Part("Picture and measurements", Pictures); Part("PET, colors, scale and cine", Extras); Part("MPR", MprTests); Part("Less common text", EdgeText); Part("Less common endings", EdgeEndings); Part("Less common pixels", EdgePixels); Part("Less common values", EdgeValues); Part("Drawing by clicking", EdgeMouse); }
         if (run("damaged")) Part("Damaged files", Fuzz);
         if (run("windows")) { Console.Out.Flush(); int bad = RunWindows(args.Contains("visible")); if (bad != 0) failed += Math.Max(1, bad); }
         Console.WriteLine("\n" + passed + " passed in this part, " + failed + " failed in total"); return failed == 0 ? 0 : 1;
@@ -69,9 +69,9 @@ static partial class Tests
     }
 
     // Files made with OpenJPEG 2.5.4 from computer-made pictures, with the pixels that OpenJPEG reads back from them
-    static Dictionary<string, byte[]> Set()
+    static Dictionary<string, byte[]> Set(string name = "jpeg2000.zip")
     {
-        using (var s = typeof(Tests).Assembly.GetManifestResourceStream("jpeg2000.zip")) using (var z = new System.IO.Compression.ZipArchive(s)) return z.Entries.ToDictionary(e => e.FullName, e => { using (var o = e.Open()) using (var m = new MemoryStream()) { o.CopyTo(m); return m.ToArray(); } });
+        using (var s = typeof(Tests).Assembly.GetManifestResourceStream(name)) using (var z = new System.IO.Compression.ZipArchive(s)) return z.Entries.ToDictionary(e => e.FullName, e => { using (var o = e.Open()) using (var m = new MemoryStream()) { o.CopyTo(m); return m.ToArray(); } });
     }
 
     static void Wavelets()

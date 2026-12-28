@@ -76,6 +76,7 @@ static class Report
         else if (type == "CODE") value = Meaning(d, 0x0040A168);
         else if (type == "PNAME") value = DicomText.Name(d.Text(0x0040A123));
         else if (type == "DATE") value = DicomText.Date(d.Text(0x0040A121));
+        else if (type == "TIME") value = DicomText.Time(d.Text(0x0040A122));
         else if (type == "DATETIME") value = d.Text(0x0040A120);
         else if (type == "NUM") { var m = d.FirstItem(0x0040A300); if (m != null) value = m.Text(0x0040A30A) + " " + Meaning(m, 0x004008EA); }
         else if (type == "IMAGE") value = "(refers to an image)";

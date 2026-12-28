@@ -33,7 +33,7 @@ class Viewport : Control
     public event Action<Viewport, Vec> Located;
     public Func<string, string> AskText = t => t;
 
-    Bitmap picture; Mark picked, drawing; int grabbed = -1; Point last, down; MouseButtons held; bool dragged; double scrollRest; Point? hover;
+    Bitmap picture; Mark picked, drawing; int grabbed = -1; bool started; Point last, down; MouseButtons held; bool dragged; double scrollRest; Point? hover;
 
     public Viewport()
     {
@@ -251,7 +251,7 @@ class Viewport : Control
             }
             bottom.Add("Image " + (Index + 1) + " of " + Stack.Count);
             if (f.HasPlane) { string axis = f.Normal.Letters(); double mm = f.Origin.Dot(f.Normal); bottom.Add("Position " + mm.ToString("0.0") + " mm"); if (f.Thickness > 0) bottom.Add("Thickness " + f.Thickness.ToString("0.##") + " mm"); }
-            if (f.Raw != null) bottom.Add(UseVoiLut ? "Window from file" : "W " + WindowWidth.ToString(WindowWidth < 10 ? "0.##" : "0") + "   L " + Center.ToString(WindowWidth < 10 ? "0.##" : "0") + (Inverted ? "   Inverted" : ""));
+            if (f.Raw != null) bottom.Add(UseVoiLut ? "Window from file" : "W " + Measure.Window(WindowWidth, WindowWidth) + "   L " + Measure.Window(Center, WindowWidth) + (Inverted ? "   Inverted" : ""));
             bottom.Add("Zoom " + (PixelScale * 100).ToString("0") + "%");
             Label(g, string.Join("\n", bottom.ToArray()), pad, Height - pad - line * bottom.Count - 4, Ink, false);
             if (f.Details != "") Label(g, f.Details, Width - pad, Height - pad - line - 4, Ink, true);
@@ -308,7 +308,7 @@ class Viewport : Control
     {
         base.OnMouseDown(e); Focus(); Raise(Activated);
         var f = Current; if (f == null) return;
-        held = e.Button; last = down = e.Location; dragged = false; scrollRest = 0;
+        held = e.Button; last = down = e.Location; dragged = started = false; scrollRest = 0;
         if (e.Button != MouseButtons.Left) return;
         var shape = ShapeFor(Tool); var here = ToImage(e.Location);
         if (drawing != null)   // angles need more than two points
@@ -322,7 +322,7 @@ class Viewport : Control
         picked = null; grabbed = -1;
         if (shape != null)
         {
-            drawing = new Mark { Shape = shape.Value }; drawing.P.Add(here);
+            drawing = new Mark { Shape = shape.Value }; drawing.P.Add(here); started = true;   // this press placed the first point
             if (Mark.PointsFor(shape.Value) > 1) drawing.P.Add(here);
             grabbed = drawing.P.Count - 1;
         }
@@ -369,12 +369,13 @@ class Viewport : Control
     {
         base.OnMouseUp(e);
         held = MouseButtons.None;
+        if (e.Button != MouseButtons.Left) { Invalidate(); return; }   // the other buttons never draw
         if (drawing != null)
         {
             int need = Mark.PointsFor(drawing.Shape);
             bool tiny = drawing.P.Count == 2 && !dragged && need == 2;
             if (tiny) drawing = null;
-            else if (need > 2 && drawing.P.Count == 2 && !dragged) drawing.P.RemoveAt(1);   // clicking point by point instead of dragging
+            else if (need > 2 && started && !dragged) drawing.P.RemoveAt(1);   // clicking point by point instead of dragging
             else if (drawing.P.Count >= need)
             {
                 var done = drawing; drawing = null;

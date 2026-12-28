@@ -189,7 +189,7 @@ static class FrameReader
             catch (Exception e) { failed = e; }
         });
         if (failed != null) throw failed is DicomException ? failed : new DicomException("The image data is damaged.");
-        for (int n = 0; n < count; n++) Describe(d, frames[n], n, samples == 1 && photo != "PALETTE COLOR");
+        for (int n = 0; n < count; n++) { Describe(d, frames[n], n, samples == 1 && photo != "PALETTE COLOR"); if (SyntaxName(file.Syntax) == "JPEG") frames[n].Lossy = true; }   // this kind of JPEG always loses detail
         // Names each image for its measurements. The size is part of it, so they never land on a resized copy. Files without an image number are known by their pixels.
         string id = d.First(0x00080018); if (id == "") id = "pixels-" + Hash(pixel); foreach (var f in frames) f.Key = id + "@" + f.W + "x" + f.H + "#" + f.Number;
         Overlays(d, frames, allocated, stored, pixel);
@@ -335,7 +335,7 @@ static class FrameReader
         {
             var about = d.Numbers(0x00281101 + c); var e = d.Find(0x00281201 + c);
             if (about.Length < 3 || e == null || e.Data.Length == 0) throw new DicomException("The color table of this image is missing.");
-            int entries = about[0] == 0 ? 65536 : (int)about[0]; first = (int)about[1];
+            int entries = Entries(about); first = (int)about[1];
             if (signed && first > 32767) first -= 65536;
             bool wide = about[2] > 8 && e.Data.Length >= entries * 2;
             if (e.Data.Length < entries * (wide ? 2 : 1)) throw new DicomException("The color table of this image is damaged.");
@@ -371,7 +371,7 @@ static class FrameReader
         f.Lossy = d.First(0x00282110) == "01" || d.First(0x00282110) == "1";
         Dataset measures = Group(d, n, 0x00289110), position = Group(d, n, 0x00209113), orientation = Group(d, n, 0x00209116), scaling = Group(d, n, 0x00289145), voi = Group(d, n, 0x00289132);
 
-        var spacing = From(measures, d, 0x00280030);
+        var spacing = From(measures, d, 0x00280030); bool atDetector = false;
         if (spacing.Length < 2)
         {
             spacing = d.Numbers(0x00181164);
@@ -382,7 +382,12 @@ static class FrameReader
                 if (magnified > 1 && magnified < 10) { spacing = spacing.Select(s => s / magnified).ToArray(); f.SpacingNote = "corrected for magnification"; }
             }
         }
-        else if (d.First(0x00280A02) == "FIDUCIAL") f.SpacingNote = "calibrated";
+        else
+        {
+            string how = d.First(0x00280A02); var detector = d.Numbers(0x00181164);
+            if (how == "FIDUCIAL") f.SpacingNote = "calibrated"; else if (how == "GEOMETRY") f.SpacingNote = "corrected for magnification";
+            else atDetector = detector.Length >= 2 && Math.Abs(detector[0] - spacing[0]) < 1e-6 && Math.Abs(detector[1] - spacing[1]) < 1e-6;   // the same numbers twice mean nothing was corrected (PS3.3 10.7.1.3)
+        }
         if (spacing.Length >= 2 && spacing[0] > 0 && spacing[1] > 0) { f.SpY = spacing[0]; f.SpX = spacing[1]; }
         f.Thickness = From(measures, d, 0x00180050).FirstOrDefault();
 
@@ -396,6 +401,7 @@ static class FrameReader
                 f.Row = row * (1 / row.Length); f.Col = col * (1 / col.Length);
             }
         }
+        if (atDetector && !f.HasPlane) f.SpacingNote = "at detector";
         if (!f.HasPlane) { var sides = d.Text(0x00200020).Split('\\'); if (sides.Length == 2 && sides[0].Trim() != "" && sides[1].Trim() != "") f.SideLetters = sides.Select(s => s.Trim()).ToArray(); }
 
         foreach (var r in d.Sequence(0x00186011))
@@ -436,7 +442,7 @@ static class FrameReader
         var lut = d.FirstItem(0x00283010);
         if (lut != null)
         {
-            int first; var table = Table(lut, f.Signed, out first);
+            int first; var table = Table(lut, f.Signed || f.Intercept < 0, out first);   // the table works on real values, which can be negative when the stored ones are not
             if (table != null)
             {
                 var about = lut.Numbers(0x00283002);
@@ -468,14 +474,16 @@ static class FrameReader
 
     static int PadValue(Dataset d, uint tag, bool signed) { int v = d.Int(tag, -1); return signed && v > 32767 ? v - 65536 : v; }
 
+    // A table with 65536 entries says 0. Some files store the count as a signed number, so large ones look negative.
+    static int Entries(double[] about) { int n = (int)about[0] & 0xFFFF; return n == 0 ? 65536 : n; }
+
     static double[] Table(Dataset lut, bool signed, out int first)
     {
         first = 0;
         var about = lut.Numbers(0x00283002); var e = lut.Find(0x00283006);
         if (about.Length < 3 || e == null) return null;
-        int entries = about[0] == 0 ? 65536 : (int)about[0];
+        int entries = Entries(about);
         first = (int)about[1]; if (signed && first > 32767) first -= 65536;
-        if (entries < 1) return null;
         if (e.Data.Length >= entries * 2) return Enumerable.Range(0, entries).Select(i => (double)BitConverter.ToUInt16(e.Data, i * 2)).ToArray();
         return e.Data.Length >= entries ? Enumerable.Range(0, entries).Select(i => (double)e.Data[i]).ToArray() : null;
     }
@@ -489,10 +497,11 @@ static class FrameReader
             int rows = d.Int(t | 0x10, 0), cols = d.Int(t | 0x11, 0);
             if (e == null || e.Data.Length == 0 || rows < 1 || cols < 1) continue;
             var origin = d.Numbers(t | 0x50); int oy = origin.Length > 1 ? (int)origin[0] - 1 : 0, ox = origin.Length > 1 ? (int)origin[1] - 1 : 0;
-            int count = Math.Max(1, d.Int(t | 0x15, 1));
+            int count = Math.Max(1, d.Int(t | 0x15, 1)), begin = Math.Max(1, d.Int(t | 0x51, 1)) - 1; bool every = count == 1 && !(d.Has(t | 0x15) && d.Has(t | 0x51));   // one layer for all frames, or layers for some of them
             for (int n = 0; n < frames.Length; n++)
             {
-                long start = count > 1 ? (long)n * rows * cols : 0;
+                if (!every && (n < begin || n - begin >= count)) continue;
+                long start = every ? 0 : (long)(n - begin) * rows * cols;
                 if ((start + (long)rows * cols + 7) / 8 > e.Data.Length) break;
                 var f = frames[n]; if (f.Overlay == null) f.Overlay = new bool[f.W * f.H];
                 for (int y = 0; y < rows; y++)

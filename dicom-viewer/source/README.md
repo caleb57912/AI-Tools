@@ -46,7 +46,7 @@ The practice scans are computed by [`PracticeScans.cs`](../tests/PracticeScans.c
 
 To run one part, add its name: `opening`, `images`, `damaged` or `windows`.
 
-The tests make their own scans, and the window tests run on a hidden desktop. The JPEG 2000 test images in `tests/jpeg2000.zip` are computer-made pictures compressed with [OpenJPEG](https://github.com/uclouvain/openjpeg), to check that this app reads the same pixels.
+The tests make their own scans, and the window tests run on a hidden desktop. The JPEG 2000 test images in `tests/jpeg2000.zip` are computer-made pictures compressed with [OpenJPEG](https://github.com/uclouvain/openjpeg), to check that this app reads the same pixels. Those in `tests/codecs.zip` were compressed with CharLS, libjpeg-turbo and liblj92 for the same reason, through the Python package [imagecodecs](https://pypi.org/project/imagecodecs/).
 
 ---
 
