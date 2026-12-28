@@ -164,7 +164,14 @@ static class MailRoute
         var follow = SenderCheck.Provider(entry.By);
         int at = hops.IndexOf(entry) - 1;
         Hop source = null;
-        if (filter != "") while (at >= 0 && SenderCheck.Provider(hops[at].By) != follow) at--;
+        if (filter != "")
+        {
+            // The filter's own stops can be believed. If it got the email from a stranger and not from the mail provider, that is the source.
+            var writer = SenderCheck.Provider(entry.From);
+            for (int i = at; i >= 0 && SenderCheck.Provider(hops[i].By) == writer; i--)
+                if (hops[i].Unclear || (hops[i].FromInternet && !IsMicrosoftRelay(hops[i].FromIp) && !(hops[i].NameChecked && SenderCheck.Provider(hops[i].From) == follow))) return hops[i];
+            while (at >= 0 && SenderCheck.Provider(hops[at].By) != follow) at--;
+        }
         else if (IsMicrosoftRelay(entry.FromIp)) { source = entry; follow = "outlook.com"; }
         else
         {

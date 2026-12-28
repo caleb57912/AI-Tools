@@ -30,8 +30,8 @@ class ResultGrid : DataGridView
         base.OnCellFormatting(e);
         if (e.RowIndex < 0 || !(e.Value is string text)) return;
 
-        // Excel runs a pasted cell that starts with one of these as a formula, and the sender may have written it
-        if (copying) e.Value = Regex.Replace(text, @"(^|[\t\r\n])(?=[=+\-@])", "$1'");
+        // Excel runs a pasted cell that starts with one of these, even inside quote marks, as a formula, and the sender may have written it
+        if (copying) e.Value = Regex.Replace(text, @"(^|[\t\r\n])(?=[\s""]*[=+\-@])", "$1'");
         else e.Value = BreakLongWords(text, e.CellStyle.Font, Columns[e.ColumnIndex].Width - e.CellStyle.Padding.Horizontal - Theme.Scale(4));
         e.FormattingApplied = true;
     }

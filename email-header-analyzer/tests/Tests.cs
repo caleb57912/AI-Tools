@@ -241,6 +241,11 @@ X-Forefront-Antispam-Report: CIP:100.24.129.5;CTRY:US;SCL:-1;SFV:SKN;H:ipw.inkyp
         check = workspace(fail.Replace("spf=fail", "spf=fail (sender ip is 198.51.100.94)"));
         Is("A relay's pass is caught at Google with Inky too", check.Verdict == Level.Fail && Find(check, "First server").Result == "Failed, then passed" && check.Hops.Single(h => h.IsOrigin).FromIp == "198.51.100.94");
         Is("And the same route passes when the first server did", workspace("spf=pass (sender ip is 198.51.100.94) smtp.mailfrom=example.org; dmarc=pass header.from=example.org").Verdict == Level.Pass);
+        foreach (var older in new[] { "", stop("fake.example.com (192.0.2.50)", "Y.mail.protection.outlook.com (10.1.1.1)") })
+        {
+            check = SenderCheck.Run(stop("ipw.inkyphishfence.com (100.24.129.5)", "X.mail.protection.outlook.com (10.1.1.1)") + stop("mail.example.net (mail.example.net [203.0.113.66])", "ipw.inkyphishfence.com") + older + "From: Alex <alex@example.org>\nDate: Tue, 1 Dec 2026 15:00:00 +0000");
+            Is("Names the outside server when Inky gets the email first", check.Verdict != Level.Pass && check.Hops.Single(h => h.IsOrigin).FromIp == "203.0.113.66");
+        }
         Is("SMTPSVC doesn't mean encrypted", !SenderCheck.Run("Received: from a.example.net (198.51.100.7) by b.example.com with Microsoft SMTPSVC(10.0.17763.1); Tue, 1 Dec 2026 15:00:05 +0000\nFrom: a@example.net").Hops[0].Encrypted);
         Is("A saved signature isn't called unchanged", Find(SenderCheck.Run(Inky), "DKIM").Meaning.Contains("before that check"));
         Is("ARC results about another address don't pass", SenderCheck.Run(Inky.Replace("sam@example.org", "sam@example.net")).Verdict == Level.Fail);
@@ -620,11 +625,11 @@ X-Forefront-Antispam-Report: CIP:100.24.129.5;CTRY:US;SCL:-1;SFV:SKN;H:ipw.inkyp
             Call(Part<Button>(form, "routeButton"), "OnClick", EventArgs.Empty);
             Is("The first stop shows both addresses", Convert.ToString(grid.Rows[0].Cells[3].Value).StartsWith("198.51.100.94\r\nDoesn't match 127.0.0.1") && FitsColumns(grid));
             Photograph(form, folder, "relayed-route");
-            Paste(input, "Subject: =HYPERLINK(\"https://bad.example\",\"Open\")\n" + Relayed.Replace("Subject:", "X-Old-Subject:"));
+            Paste(input, "X-Note: \"=HYPERLINK(1)\"\nSubject: =HYPERLINK(\"https://bad.example\",\"Open\")\n" + Relayed.Replace("Subject:", "X-Old-Subject:"));
             Call(Part<Button>(form, "headersButton"), "OnClick", EventArgs.Empty);
             grid.SelectAll();
             var copied = grid.GetClipboardContent().GetText();
-            Is("A copied row can't start a formula in Excel", copied.Contains("\t'=HYPERLINK(") && !copied.Contains("\t="));
+            Is("A copied row can't start a formula in Excel", copied.Contains("\t'=HYPERLINK(") && copied.Contains("\t'\"=HYPERLINK(") && !copied.Contains("\t="));
             Call(Part<Button>(form, "routeButton"), "OnClick", EventArgs.Empty);
             Paste(input, Inky);
 
