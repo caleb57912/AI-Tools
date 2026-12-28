@@ -48,9 +48,9 @@ class Picture : IDisposable
     }
 
     // Copy the visible pixels of any image. See-through areas become white, so nothing can hide inside them.
-    public static Picture FromImage(Image image)
+    public static Picture FromImage(Image image, Size size = default(Size))
     {
-        var picture = new Picture(image.Width, image.Height);
+        var picture = size.IsEmpty ? new Picture(image.Width, image.Height) : new Picture(size.Width, size.Height);
         using (var graphics = Graphics.FromImage(picture.Image))
         {
             graphics.Clear(Color.White);

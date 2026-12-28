@@ -102,8 +102,14 @@ class PictureFile : ScrubFile
                 if (turn == 0 && image.GetPropertyItem(OrientationTag).Value.Length > 1) turn = image.GetPropertyItem(OrientationTag).Value[1];
                 if (turn >= 1 && turn <= 8) { image.RotateFlip(Turns[turn]); sideways = turn >= 5; }
             }
-            var picture = Picture.FromImage(image);
-            if (sized) { picture.DotsAcross = sideways ? down : across; picture.DotsDown = sideways ? across : down; }
+            if (sideways) { float other = across; across = down; down = other; }
+
+            // Faxes have about twice as many dots across as down. Stretch them, or the page looks squashed.
+            bool stretched = sized && turnUpright && source[0] == source[1] && (source[0] == 0x49 || source[0] == 0x4D) && Math.Max(across, down) > Math.Min(across, down) * 1.02f;
+            float most = Math.Max(across, down);
+            var picture = stretched ? Picture.FromImage(image, new Size((int)Math.Round(image.Width * most / across), (int)Math.Round(image.Height * most / down))) : Picture.FromImage(image);
+            if (stretched) across = down = most;
+            if (sized) { picture.DotsAcross = across; picture.DotsDown = down; }
             return picture;
         }
     }

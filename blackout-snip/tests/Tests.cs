@@ -535,6 +535,13 @@ static class Tests
         using (var picture = Sample("first secret", 1)) photo = picture.ToJpeg();
         using (var file = new PictureFile(photo, false)) Check("JPG: a clean picture has no leftovers", !file.Found.Any(text => text.Contains("after the end")));
         using (var file = new PictureFile(photo.Concat(photo.Skip(500)).ToArray(), false)) Check("JPG: leftovers of a bigger picture are reported", file.Found.Any(text => text.Contains("after the end")));
+        // A fax, with twice as many dots across as down
+        byte[] fax;
+        using (var image = new Bitmap(204, 98, System.Drawing.Imaging.PixelFormat.Format24bppRgb)) using (var stream = new MemoryStream()) { image.SetResolution(204, 98); image.Save(stream, System.Drawing.Imaging.ImageFormat.Tiff); fax = stream.ToArray(); }
+        bool kept;
+        using (var image = new Bitmap(new MemoryStream(fax))) kept = Math.Abs(image.HorizontalResolution - 204) < 1 && Math.Abs(image.VerticalResolution - 98) < 1;
+        if (!kept) { skipped++; Console.WriteLine("SKIP  TIFF: this system doesn't save dots per inch"); }
+        else using (var file = new PictureFile(fax, false)) Check("TIFF: a fax page isn't squashed", file.GetPage(0).Width == 204 && file.GetPage(0).Height == 204);
         Check("WebP: the sideways tag is read", PictureFile.WebpTurn(File.ReadAllBytes(Path.Combine(folder, "web.webp"))) == 6);
         Check("WebP: a cut-off file doesn't crash that", PictureFile.WebpTurn(File.ReadAllBytes(Path.Combine(folder, "web.webp")).Take(40).ToArray()) == 1);
 
