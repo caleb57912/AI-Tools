@@ -54,7 +54,7 @@ jobs:
   review:
     name: ${{ matrix.title }}
     needs: tests
-    # Pull requests from forks get the tests only, because GitHub never gives them the API key
+    # Pull requests from forks get the tests only, because GitHub never gives them the Claude token
     if: ${{ !github.event.pull_request.draft && github.event.pull_request.head.repo.full_name == github.repository }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -88,7 +88,7 @@ jobs:
         id: review
         uses: anthropics/claude-code-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23 # v1.0.298
         with:
-          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           # GitHub's own token, held to the permissions above. It cannot push code
           github_token: ${{ github.token }}
           # Review again after "@claude fix these" pushes a fix

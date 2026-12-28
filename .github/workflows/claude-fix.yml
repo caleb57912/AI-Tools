@@ -36,7 +36,7 @@ jobs:
       - name: Fix and push
         uses: anthropics/claude-code-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23 # v1.0.298
         with:
-          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           # acceptEdits: Claude can edit files and push to this branch. Any other command is refused, including merging
           claude_args: |
             --model claude-opus-5-6
