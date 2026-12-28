@@ -560,7 +560,10 @@ class MediaFile : ScrubFile
         }
         var kept = new List<byte>();
         bool found = false, whole = true;
-        for (int at = 0; at < plain.Count && !(plain[at] == 0x80 && plain.Skip(at + 1).All(value => value == 0));)
+
+        // The notes end with a 0x80 that only has zeros after it
+        int last = plain.FindLastIndex(value => value != 0);
+        for (int at = 0; at < plain.Count && !(plain[at] == 0x80 && at == last);)
         {
             int start = at, type = 0, size = 0;
             while (at < plain.Count && plain[at] == 0xFF) { type += 255; at++; }
