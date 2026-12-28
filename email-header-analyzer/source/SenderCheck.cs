@@ -26,8 +26,13 @@ static class CheckSettings
     public static readonly string[] SharedDomains =
     {
         "gmail.com", "googlemail.com", "outlook.com", "hotmail.com", "live.com", "msn.com", "yahoo.com", "ymail.com", "aol.com",
-        "icloud.com", "me.com", "mac.com", "proton.me", "protonmail.com", "gmx.com", "mail.com", "zoho.com"
+        "icloud.com", "me.com", "mac.com", "proton.me", "protonmail.com", "mail.com", "zoho.com",
+        "web.de", "t-online.de", "orange.fr", "free.fr", "laposte.net", "libero.it", "yandex.ru", "mail.ru", "qq.com", "163.com",
+        "comcast.net", "att.net", "verizon.net", "sbcglobal.net", "bellsouth.net", "cox.net", "btinternet.com"
     };
+
+    // Free mail services with a domain for many countries, such as yahoo.co.uk and gmx.de
+    public static readonly string[] SharedBrands = { "yahoo", "hotmail", "live", "outlook", "gmx", "aol", "yandex" };
 
     // Mail providers that put their results just below their own Received header. The standard, RFC 8601, says above it,
     // so anywhere else a result down there could have been added by the sender.
@@ -169,7 +174,9 @@ class SenderCheck
     // True for two addresses at the same free mail service that don't belong to the same person
     static bool IsOtherPerson(string first, string second)
     {
-        return CheckSettings.SharedDomains.Contains(HeaderText.GetDomain(first).ToLowerInvariant()) && Mailbox(first) != Mailbox(second);
+        var domain = HeaderText.GetDomain(first).ToLowerInvariant();
+        bool shared = CheckSettings.SharedDomains.Contains(domain) || (CheckSettings.SharedBrands.Contains(domain.Split('.')[0]) && DomainList.GetOwner(domain) == domain);
+        return shared && Mailbox(first) != Mailbox(second);
     }
 
     // Gmail ignores dots, and text after a plus sign doesn't change who gets the email

@@ -395,6 +395,8 @@ X-Forefront-Antispam-Report: CIP:100.24.129.5;CTRY:US;SCL:-1;SFV:SKN;H:ipw.inkyp
         check = free("Alex <alex.boss@gmail.com>\nReply-To: someone123@gmail.com");
         Is("Replies to another Gmail address are a warning", check.Verdict == Level.Warn && Find(check, "Reply-To").Level == Level.Warn);
         Is("Replies to the same Gmail address are fine", free("Alex <alex.boss@gmail.com>\nReply-To: AlexBoss@gmail.com").Verdict == Level.Pass);
+        foreach (var place in new[] { "yahoo.co.uk", "outlook.fr", "gmx.de" })
+            Is("A name showing another address at " + place + " is a warning", SenderCheck.Run("Authentication-Results: mx.corp.example; dmarc=pass header.from=" + place + "\n" + stranger + System.Text.RegularExpressions.Regex.Replace(body, "(?m)^From: .*$", "From: \"boss@" + place + "\" <someone123@" + place + ">")).Verdict == Level.Warn);
         Is("One company's own addresses can differ", SenderCheck.Run("Authentication-Results: mx.corp.example; dmarc=pass header.from=example.com\n" + stranger + System.Text.RegularExpressions.Regex.Replace(body, "(?m)^From: .*$", "From: \"sales@example.com\" <billing@example.com>\nReply-To: help@example.com")).Verdict == Level.Pass);
         Is("The same results without tricks still pass", at("spf=pass (ok) smtp.mailfrom=\"a b\"@example.com") == Level.Pass);
 
@@ -418,6 +420,8 @@ X-Forefront-Antispam-Report: CIP:100.24.129.5;CTRY:US;SCL:-1;SFV:SKN;H:ipw.inkyp
         Is("Hides the owner of a forwarded Gmail address", !hide(stranger + "\nReturn-Path: <lee.hidden+caf_=sam=corp.example@gmail.com>" + body).Contains("lee.hidden"));
         foreach (var place in new[] { "corp.example", "outlook.com" })
             Is("Hides a recipient named only in a mailing list's bounce address at " + place, !hide((stranger + "\nReturn-Path: <list-bounces+lee.hidden=" + place + "@lists.example.org>" + body).Replace("To: sam@corp.example", "To: list@lists.example.org")).Contains("lee.hidden"));
+        foreach (var to in new[] { "lee.hidden+news@corp.example", "lee.hidden@corp.example" })
+            Is("Hides a plus address inside a bounce address, sent to " + to, !hide((stranger + "\nReturn-Path: <bounces+123-lee.hidden+news=corp.example@mail.shop.example>" + body).Replace("To: sam@corp.example", "To: " + to)).Contains("lee.hidden"));
         var dotted = hide("Authentication-Results: mx.corp.example; spf=pass smtp.mailfrom=john.smith@example.net\nX-Other: 1\n" + stranger + "\nReceived-SPF: pass smtp.mailfrom=bounce+lee.hidden=corp.example@example.net envelope-from=jane.doe@example.net" + body);
         Is("Keeps a sender with a dot in the name, and still hides the recipient", dotted.Contains("smtp.mailfrom=john.smith@example.net") && dotted.Contains("envelope-from=jane.doe@example.net") && !dotted.Contains("lee.hidden"));
         var self = hide((stranger + "\nDelivered-To: lee.hidden@corp.example\nDelivered-To: other@example.org" + body).Replace("From: Bank <billing@example.com>", "From: Lee Hidden <lee.hidden@corp.example>").Replace("To: sam@corp.example", "To: lee.hidden@corp.example"));
