@@ -327,6 +327,14 @@ static class Tests
             { "[Content_Types].xml", text => Before(text, "</Types>", "<Default Extension=\"png\" ContentType=\"image/png\"/>") }
         }, new Dictionary<string, byte[]> { { "word/media/my%20logo.png", picture } }));
         Check("Word: a picture with a coded name stays " + result.Problem, result.Text.Contains("my%20logo.png"));
+        // Office writes links like this when it loses a picture
+        var lost = Clean(".docx", EditZip(word, new Dictionary<string, Func<string, string>>
+        {
+            { "word/document.xml", body("<w:p><w:r><w:drawing>" + string.Format(Blip, "rId99") + "</w:drawing></w:r></w:p>") },
+            { "word/_rels/document.xml.rels", relations(relation("rId99", "image", "../NULL") + relation("rId98", "image", "media/unused.png")) }
+        }));
+        string links = PartText(lost.Data, "word/_rels/document.xml.rels");
+        Check("Word: the link of a picture that was already lost stays " + lost.Problem, lost.Problem == "" && links.Contains("rId99") && !links.Contains("rId98"));
         Check("Word: a white box is pointed out", result.Warnings.Contains("filled shape"));
         Check("Office: a trick file that unpacks to too much text is refused", Clean(".docx", EditZip(word, new Dictionary<string, Func<string, string>>(), new Dictionary<string, byte[]> { { "word/big.xml", new byte[201 * 1024 * 1024] } })).Problem.Contains("too large"));
 
@@ -567,6 +575,13 @@ static class Tests
                 Check("Colors: a wide-color picture is converted, by both readers (" + (Pixel(file.GetPage(0), 5, 5) >> 16) + ", " + (Pixel(windows, 5, 5) >> 16) + ")", Math.Abs((Pixel(file.GetPage(0), 5, 5) >> 16) - 216) <= 3 && Math.Abs((Pixel(windows, 5, 5) >> 16) - 216) <= 3);
         }
         catch (Exception problem) when (problem is TypeLoadException || problem is FileNotFoundException) { skipped++; Console.WriteLine("SKIP  Colors: " + problem.Message); }
+
+        // Details in a PNG that Windows doesn't name
+        byte[] plain;
+        using (var picture = Sample("page", 0)) plain = picture.ToPng();
+        Func<string, string> details = name => { using (var file = new PictureFile(name == "" ? plain : WithSection(plain, name), false)) return string.Join(", ", file.Found.Concat(file.Warnings)); };
+        Check("PNG: a plain picture has no details " + details(""), details("") == "");
+        Check("PNG: photo details, text notes and unknown sections are named", details("eXIf").Contains("GPS") && details("tEXt").Contains("Text notes") && details("iTXt").Contains("Text notes") && details("prVt").Contains("Other details"));
 
         // The mark Windows puts on files from the internet
         string marked = Path.Combine(Path.GetTempPath(), "blackout-snip-test-" + Guid.NewGuid().ToString("N") + ".png"), copy = marked + "-clean.png";
@@ -828,7 +843,12 @@ static class Tests
     // Slip an extra section in just after the PNG header
     static byte[] WithSection(byte[] png, string name)
     {
-        var section = new byte[] { 0, 0, 0, 1 }.Concat(Encoding.ASCII.GetBytes(name)).Concat(new byte[] { 65, 0, 0, 0, 0 });
+        // Every section ends with a checksum of its name and data
+        byte[] named = Encoding.ASCII.GetBytes(name).Concat(new byte[] { 65 }).ToArray();
+        uint sum = 0xFFFFFFFF;
+        foreach (byte value in named) { sum ^= value; for (int bit = 0; bit < 8; bit++) sum = (sum & 1) != 0 ? sum >> 1 ^ 0xEDB88320 : sum >> 1; }
+        sum = ~sum;
+        var section = new byte[] { 0, 0, 0, 1 }.Concat(named).Concat(new[] { (byte)(sum >> 24), (byte)(sum >> 16), (byte)(sum >> 8), (byte)sum });
         return png.Take(33).Concat(section).Concat(png.Skip(33)).ToArray();
     }
 

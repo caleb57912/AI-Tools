@@ -24,6 +24,10 @@ class PictureFile : ScrubFile
 
     // What each value of the "turn me" tag means. 0 is not used
     static readonly RotateFlipType[] Turns = { RotateFlipType.RotateNoneFlipNone, RotateFlipType.RotateNoneFlipNone, RotateFlipType.RotateNoneFlipX, RotateFlipType.Rotate180FlipNone, RotateFlipType.Rotate180FlipX, RotateFlipType.Rotate90FlipX, RotateFlipType.Rotate90FlipNone, RotateFlipType.Rotate270FlipX, RotateFlipType.Rotate270FlipNone };
+
+    // PNG sections that hold notes, and the ones that are only about how to show the picture or are named by another check
+    static readonly string[] TextSections = { "tEXt", "zTXt", "iTXt" };
+    static readonly string[] PlainSections = { "IHDR", "PLTE", "tRNS", "bKGD", "iCCP", "cICP", "sRGB", "gAMA", "cHRM", "pHYs", "sBIT", "hIST", "IDAT", "IEND", "acTL", "fcTL", "fdAT", "eXIf", "tIME", "caBX" };
     const string Damaged = "The picture is damaged or uses a format Windows can't read.";
     // =====================================================
 
@@ -60,6 +64,7 @@ class PictureFile : ScrubFile
         }
         else if (details.IndexOf("exif", StringComparison.OrdinalIgnoreCase) >= 0) AddFound("Photo details, which can include GPS location, phone model and dates");
         if (useWindowsReader && (text.StartsWith("RIFF") ? WebpSections(source).Any(section => section.Item1 == "ANIM") : new[] { "avis", "msf1", "hevc" }.Contains(text.Substring(8, 4)))) AddWarning("This is an animation. Only the first frame is kept.");
+        if (source[0] == 0x89) ListSections(PngSections(text).Select(section => section.Item1).Distinct().ToList());
         if (text.Contains("http://ns.adobe.com/xap/")) AddFound("Adobe metadata, which can include edit history");
         if (details.Contains("Photoshop 3.0") || details.Contains("8BIM")) AddFound("Photoshop data");
         if (details.Contains("MPF\0")) AddFound("A second copy of the picture, such as a preview or depth map");
@@ -128,6 +133,16 @@ class PictureFile : ScrubFile
     }
 
     static readonly char[] NotZero = Enumerable.Range(1, 255).Select(value => (char)value).ToArray();
+
+    // Windows only names a few of the details a PNG can hold, so go by its sections
+    void ListSections(List<string> sections)
+    {
+        if (sections.Contains("eXIf")) AddFound("Photo details, which can include GPS location, phone model and dates");
+        if (sections.Any(name => TextSections.Contains(name))) AddFound("Text notes, such as the author, the software or the words an AI picture was made from");
+        if (sections.Contains("tIME")) AddFound("Date changed");
+        if (sections.Contains("acTL")) AddWarning("This is an animation. Only the first frame is kept.");
+        if (sections.Any(name => !PlainSections.Contains(name) && !TextSections.Contains(name))) AddFound("Other details stored next to the picture");
+    }
 
     // Name, start and full length of each PNG section, up to the end marker
     static List<Tuple<string, int, int>> PngSections(string text)

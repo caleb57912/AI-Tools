@@ -69,6 +69,7 @@ class OfficeFile : ScrubFile
     static readonly XNamespace Rels = "http://schemas.openxmlformats.org/package/2006/relationships";
 
     readonly Dictionary<string, byte[]> parts = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
+    readonly HashSet<string> removed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
     readonly Dictionary<string, XDocument> documents = new Dictionary<string, XDocument>(StringComparer.OrdinalIgnoreCase);
     bool swapped;
     readonly List<string> sites = new List<string>();
@@ -869,6 +870,7 @@ class OfficeFile : ScrubFile
 
     void RemovePart(string name)
     {
+        removed.Add(name);
         parts.Remove(name);
         documents.Remove(name);
         if (name.IndexOf("_rels/", StringComparison.OrdinalIgnoreCase) < 0) { parts.Remove(RelsFor(name)); documents.Remove(RelsFor(name)); }
@@ -879,10 +881,12 @@ class OfficeFile : ScrubFile
     {
         foreach (string rels in documents.Keys.Where(name => name.EndsWith(".rels", StringComparison.OrdinalIgnoreCase)).ToList())
         {
+            var mentioned = new HashSet<string>(documents.Where(part => string.Equals(RelsFor(part.Key), rels, StringComparison.OrdinalIgnoreCase)).SelectMany(part => part.Value.Descendants().Attributes()).Select(a => a.Value));
             foreach (var link in documents[rels].Root.Elements(Rels + "Relationship").ToList())
             {
+                // Office shows an empty box for a picture that was already lost, but calls the file damaged if the link itself is gone
                 string target = Resolve(rels, link);
-                if (target != null && !parts.ContainsKey(target)) link.Remove();
+                if (target != null && !parts.ContainsKey(target) && (removed.Contains(target) || !mentioned.Contains((string)link.Attribute("Id") ?? ""))) link.Remove();
                 if (target == null && Regex.IsMatch((string)link.Attribute("Target") ?? "", @"^file:|^[a-z]:\\|^\\\\", RegexOptions.IgnoreCase)) AddWarning("It links to a file on a computer or network: " + (string)link.Attribute("Target"));
                 else if (target == null && !((string)link.Attribute("Type") ?? "").EndsWith("/hyperlink") && Regex.IsMatch((string)link.Attribute("Target") ?? "", "^https?:", RegexOptions.IgnoreCase)) AddWarning("It loads something from the internet each time it is opened, which can tell the owner that you or someone else opened it: " + (string)link.Attribute("Target"));
                 else if (target == null && Regex.IsMatch((string)link.Attribute("Target") ?? "", "^(?!#)(?![a-z][a-z0-9+.-]*:).", RegexOptions.IgnoreCase)) AddWarning("It links to a file on a computer or network: " + (string)link.Attribute("Target"));
