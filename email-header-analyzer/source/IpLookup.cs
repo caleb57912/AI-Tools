@@ -18,6 +18,9 @@ static class LookupSettings
     public const string Address = "https://stat.ripe.net/data/{0}/data.json?resource={1}&sourceapp=email-header-analyzer";
     public const string Credit = "IP data from RIPEstat (RIPE NCC). Locations are estimates from MaxMind GeoLite.";
     public const int AtOnce = 5;
+
+    // The most addresses one click looks up, so an email stuffed with them can't start thousands of requests
+    public const int MostAddresses = 20;
     public static readonly TimeSpan Limit = TimeSpan.FromSeconds(30);
 
     // Blocklists answer slowly, so ask again until they finish

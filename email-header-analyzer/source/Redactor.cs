@@ -49,14 +49,23 @@ class Redactor
             foreach (Match id in Regex.Matches(header.Start, @"[^\s<>]+@[^\s<>]+")) Hide(Regex.Escape(id.Value), "[message ID]");
         foreach (var hop in check.Hops.Where(h => h.Id.Length > ShortId && !Regex.IsMatch(h.Id, @"^\d+(\.\d+)+$"))) Hide(Edge(hop.Id), "[server ID]");
         Hide(@"\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b", "[ID]");
-        Hide(@"\b[A-Za-z0-9-]+\.(?:mail\.)?onmicrosoft\.com\b", "[tenant]");
+
+        // Gmail's automatic forwarding writes the owner's address as sam+caf_=lee=example.com@gmail.com
+        Hide(@"[^\s<>@]+\+caf_=[^\s<>@]*@[A-Za-z0-9.-]+", "[recipient]");
         foreach (var address in addresses.Distinct(StringComparer.OrdinalIgnoreCase).OrderByDescending(a => a.Length))
         {
+            // Extra text after a plus sign still reaches the same person
+            int at = address.LastIndexOf('@');
+            var person = address.Substring(0, at).Split('+')[0];
+            if (person != "") Hide(@"(?<![A-Za-z0-9])" + Regex.Escape(person) + @"(\+[^\s<>@]*)?" + Regex.Escape(address.Substring(at)) + @"(?![A-Za-z0-9])", "[recipient]");
             Hide(Edge(address), "[recipient]");
 
             // Mailing services put the recipient in the bounce address as sam=example.com
             Hide(Edge(address.Replace('@', '=')), "[recipient]");
         }
+
+        // Tenant names come after whole addresses, or the part before the @ would stay
+        Hide(@"\b[A-Za-z0-9-]+\.(?:mail\.)?onmicrosoft\.com\b", "[tenant]");
         foreach (var name in people.Select(p => p.Name).Where(n => n.Length > 2 && !n.Contains("@")).Distinct(StringComparer.OrdinalIgnoreCase).OrderByDescending(n => n.Length)) Hide(Edge(name), "[recipient name]");
 
         // Keep domains like outlook.com and gmail.com, which say nothing about one person and name the mail servers too

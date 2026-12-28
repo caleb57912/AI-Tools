@@ -329,6 +329,18 @@ X-Forefront-Antispam-Report: CIP:100.24.129.5;CTRY:US;SCL:-1;SFV:SKN;H:ipw.inkyp
         Is("Shows what the server called itself in an EHLO", check.Hops[0].Claimed == "mail.example.com" && check.Hops[0].FromIp == "198.51.100.7" && !check.Hops[0].Mismatch);
         Is("Hides a Yahoo recipient who isn't in To", !Report.Build(check, "Test", true, true, true, true, true, new System.Collections.Generic.Dictionary<string, IpInfo>()).Contains("lee.hidden"));
         Is("Yahoo's name on results a sender added doesn't pass", SenderCheck.Run(yahoo.Substring(yahoo.IndexOf("Received:")).Replace("\nFrom:", "\n" + yahoo.Substring(0, yahoo.IndexOf('\n')) + "\nFrom:")).Verdict != Level.Pass);
+        foreach (var server in new[] { "mailhost", "10.0.0.5" })
+            foreach (var writer in new[] { "mx.google.com", "mx.yahoo.com", "dmarc.icloud.com" })
+                Is("A big provider's name on fake results doesn't pass at a small server: " + writer + " by " + server, SenderCheck.Run((stranger + sureFake + body).Replace("by mx.corp.example", "by " + server).Replace("Authentication-Results: mx.corp.example", "Authentication-Results: " + writer)).Verdict == Level.Warn);
+        check = SenderCheck.Run(Gmail.Replace("app-7 (unknown [10.2.3.4])", "app-7 (unknown [192.0.2.77])") + "\nX-Originating-IP: [192.0.2.78]");
+        Is("Addresses the sender could have made up are shown but never sent out", check.FindAddresses().Contains("192.0.2.77") && check.FindAddresses().Contains("192.0.2.78") && string.Join(",", check.FindLookups()) == "198.51.100.7");
+        var crowd = string.Join("\n", Enumerable.Range(1, 60).Select(i => "Received: from a" + i + ".example.com (a" + i + ".example.com [198.51.100." + i + "]) by mx.example.com with ESMTPS id 1; Tue, 1 Dec 2026 15:00:05 +0000"));
+        Is("One click looks up a limited number of addresses", SenderCheck.Run(crowd + body).FindLookups().Count == LookupSettings.MostAddresses);
+        System.Func<string, string> hide = text => Report.Build(SenderCheck.Run(text), "Test", true, true, true, true, true, new System.Collections.Generic.Dictionary<string, IpInfo>());
+        var tenantUser = hide(stranger.Replace(" id 1;", " id 1 for <lee.hidden@contoso.mail.onmicrosoft.com>;") + "\nReturn-Path: <bounce+lee.hidden=contoso.mail.onmicrosoft.com@example.net>" + body);
+        Is("Hides the name in a Microsoft 365 tenant address", !tenantUser.Contains("lee.hidden") && !tenantUser.Contains("contoso"));
+        Is("Hides the owner of a forwarded Gmail address", !hide(stranger + "\nReturn-Path: <lee.hidden+caf_=sam=corp.example@gmail.com>" + body).Contains("lee.hidden"));
+        Is("Hides a recipient's address with extra text after a plus sign", !hide(stranger + "\nReturn-Path: <lee.hidden+news@example.net>\nDelivered-To: lee.hidden@example.net" + body).Contains("lee.hidden"));
         var icloud = "Received: from p00-icloudmta-1 by p00-mailgateway-2 with SMTP id 1; Tue, 1 Dec 2026 15:00:07 +0000\nAuthentication-Results: bimi.icloud.com; bimi=skipped\nAuthentication-Results: dmarc.icloud.com; dmarc=pass header.from=example.com\nX-DMARC-Policy: v=DMARC1; p=reject\nAuthentication-Results: dkim-verifier.icloud.com; dkim=pass header.d=example.com\nAuthentication-Results: spf.icloud.com; spf=pass smtp.mailfrom=example.com\nReceived: from mail.example.com (unknown [198.51.100.7]) by p00-icloudmta-1 (Postfix) with ESMTPS id 1; Tue, 1 Dec 2026 15:00:05 +0000" + body;
         check = SenderCheck.Run(icloud);
         Is("iCloud's separate results are put together", check.Verdict == Level.Pass && Find(check, "SPF").Level == Level.Pass && Find(check, "DKIM").Level == Level.Pass);

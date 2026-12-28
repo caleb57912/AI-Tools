@@ -299,7 +299,7 @@ class MainForm : Form
         ShowVerdict();
         ShowView();
         UpdateButtons();
-        var wanted = check == null ? 0 : check.FindAddresses().Count(MailRoute.IsPublic);
+        var wanted = check == null ? 0 : check.FindLookups().Count;
         lookupLabel.Text = check == null ? "" : wanted == 0 ? "No public IP addresses to look up" : "Sends only IP addresses to RIPEstat";
     }
 
@@ -325,7 +325,7 @@ class MainForm : Form
     {
         var current = check;
         var origin = check.Hops.FirstOrDefault(h => h.IsOrigin)?.FromIp;
-        var wanted = check.FindAddresses().Where(MailRoute.IsPublic).OrderByDescending(ip => ip == origin).ToList();
+        var wanted = check.FindLookups();
         if (wanted.Count == 0) return;
         var stop = lookup = new CancellationTokenSource();
         lookupButton.Text = "Stop";
@@ -369,7 +369,7 @@ class MainForm : Form
     void UpdateButtons()
     {
         foreach (var button in new[] { findingsButton, routeButton, addressButton, headersButton }) button.Enabled = check != null;
-        lookupButton.Enabled = lookup != null || (check != null && check.FindAddresses().Any(MailRoute.IsPublic));
+        lookupButton.Enabled = lookup != null || (check != null && check.FindLookups().Count > 0);
         copyButton.Enabled = saveButton.Enabled = check != null && (findingsBox.Checked || routeBox.Checked || addressBox.Checked || headersBox.Checked);
     }
 
@@ -423,11 +423,12 @@ class MainForm : Form
         {
             SetColumns("IP address", 170, "Location", 120, "Owner and network", 330, "Server name and abuse contact", 230, "Blocklists", 150);
             var origin = check.Hops.FirstOrDefault(h => h.IsOrigin)?.FromIp;
+            var wanted = check.FindLookups();
             foreach (var ip in check.FindAddresses())
             {
                 known.TryGetValue(ip, out var info);
                 var row = grid.Rows[!MailRoute.IsPublic(ip) ? grid.Rows.Add(Lines(ip, check.DescribeAddress(ip)), "Private address", "Used inside a network, so it can't be looked up", "", "")
-                    : info == null ? grid.Rows.Add(Lines(ip, check.DescribeAddress(ip)), "Not looked up", "Click " + LookupText + " to fill this in", "", "")
+                    : info == null ? grid.Rows.Add(Lines(ip, check.DescribeAddress(ip)), "Not looked up", wanted.Contains(ip) ? "Click " + LookupText + " to fill this in" : "Left out of lookups, because the sender could have made it up or the list is too long", "", "")
                     : grid.Rows.Add(Lines(ip, check.DescribeAddress(ip)), info.Location != "" ? info.Location : lookup != null && !info.Failed.Contains("location") ? "Looking up..." : "Unknown",
                         Lines(MailRoute.DescribeOwner(info).Concat(new[] { info.Failed.Count == 0 ? "" : "Could not get: " + string.Join(", ", info.Failed) }).ToArray()),
                         Lines(info.ServerName == "" ? "" : "Name: " + info.ServerName, info.Abuse == "" ? "" : "Report abuse to: " + info.Abuse),

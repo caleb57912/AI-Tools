@@ -208,7 +208,7 @@ class SenderCheck
 
         // Yahoo and iCloud record their servers as a private address or a short name, so those can't be compared
         bool named = providers.Contains(writtenBy) || (providers.Count > 0 && providers.All(p => p == writtenBy || !HasDomain(p)));
-        misplaced = named && !AddedByProvider(used[0]) && !CheckSettings.ResultsBelow.Contains(writtenBy);
+        misplaced = named && !AddedByProvider(used[0]) && !(providers.Contains(writtenBy) && CheckSettings.ResultsBelow.Contains(writtenBy));
         trusted = named && !misplaced && (AddedByProvider(used[0]) || AboveNextStop(used[0]));
         if (trusted && firstWriter == "") checkedBy = "Microsoft 365";
         return results;
@@ -512,7 +512,8 @@ class SenderCheck
         {
             var hop = Hops[i];
             bool microsoft = MailRoute.IsMicrosoftRelay(hop.FromIp), inside = Provider(hop.By) == provider || Provider(hop.By) == "outlook.com";
-            if (i < sourceAt || (i < entryAt - 1 && !inside)) hop.Role = "Claimed by the sender, can be fake";
+            hop.CanBeFake = i < sourceAt || (i < entryAt - 1 && !inside);
+            if (hop.CanBeFake) hop.Role = "Claimed by the sender, can be fake";
             else if (filter != "" && i == entryAt) hop.Role = filter + " passed it back. Your filter, don't block";
             else if (filter != "" && i == entryAt - 1 && Provider(hop.By) != provider) hop.Role = "Handed to " + filter + (microsoft ? " by a " + shared : "");
             else if (microsoft && i <= entryAt)
@@ -532,6 +533,10 @@ class SenderCheck
         found.Add(Headers.First("X-Originating-IP")?.Start.Trim('[', ']', ' ') ?? "");
         return found.Where(ip => System.Net.IPAddress.TryParse(ip, out _) && (ip.Contains(".") || ip.Contains(":"))).Select(ip => System.Net.IPAddress.Parse(ip).ToString()).Distinct().ToList();
     }
+
+    // Addresses worth looking up, the likely true source first. Ones the sender could have made up are left out,
+    // because looking up an address the sender controls could tell them the email was checked.
+    public List<string> FindLookups() => Hops.Where(h => !h.CanBeFake && h.FromInternet).OrderByDescending(h => h.IsOrigin).Select(h => h.FromIp).Distinct().Take(LookupSettings.MostAddresses).ToList();
 
     public string DescribeAddress(string ip)
     {

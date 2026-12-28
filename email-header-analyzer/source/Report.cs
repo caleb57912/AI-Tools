@@ -48,7 +48,7 @@ static class Report
             {
                 text.AppendLine(ip + " (" + check.DescribeAddress(ip) + ")");
                 if (!MailRoute.IsPublic(ip)) text.AppendLine("    Private address inside a network, so it can't be looked up");
-                else if (!known.TryGetValue(ip, out var info)) text.AppendLine("    Not looked up");
+                else if (!known.TryGetValue(ip, out var info)) text.AppendLine("    Not looked up" + (check.FindLookups().Contains(ip) ? "" : ". The sender could have made it up, or the list is too long"));
                 else
                 {
                     if (info.Location != "") text.AppendLine("    Location: " + info.Location);

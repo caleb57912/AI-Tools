@@ -21,6 +21,9 @@ class Hop
     // What part this stop played, such as the server that sent the email in
     public string Role = "";
     public bool IsOrigin;
+
+    // True for stops from before the mail provider got the email, which the sender could have made up
+    public bool CanBeFake;
     public bool FromInternet => FromIp != "" && MailRoute.IsPublic(FromIp);
 
     // True when the sending server gave a different address than the one the receiving server saw
