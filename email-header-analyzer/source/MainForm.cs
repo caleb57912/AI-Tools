@@ -476,6 +476,7 @@ class MainForm : Form
 
     void CopyReport()
     {
+        ShowVerdict();
         Clipboard.SetText(BuildReport());
         reportLabel.Text = "Copied. " + Reminder;
     }
@@ -485,6 +486,9 @@ class MainForm : Form
         using (var dialog = new SaveFileDialog { FileName = ReportName, Filter = "Text files (*.txt)|*.txt", DefaultExt = "txt" })
         {
             if (dialog.ShowDialog(this) != DialogResult.OK) return;
+
+            // Bring the result back if an earlier save failed and its message is still showing
+            ShowVerdict();
             if (string.Equals(Path.GetFullPath(dialog.FileName), openedFile, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("That would replace the email you opened. Save the report under a different name.");
             File.WriteAllText(dialog.FileName, BuildReport(), new UTF8Encoding(true));
             reportLabel.Text = "Saved. " + Reminder;

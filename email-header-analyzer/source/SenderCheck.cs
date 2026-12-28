@@ -314,7 +314,13 @@ class SenderCheck
             // Gmail writes its results below its own stop, so the next stop down isn't the one they are about
             if (hop == null && providerStops.Count > 0 && used.Contains(record.Item1) && place > providerStops.Last().Source.Place) hop = providerStops.Last();
             if (hop == null && !record.Item1.Name.EndsWith("Original", StringComparison.OrdinalIgnoreCase)) hop = below.FirstOrDefault();
-            if (hop == null || hop.Checks.Count > 0) continue;
+            if (hop == null) continue;
+            if (hop.Checks.Count > 0)
+            {
+                // iCloud and some others write each result in its own header, so put the provider's own together
+                if (hop.ChecksConfirmed && used.Contains(record.Item1)) hop.Checks = hop.Checks.Concat(record.Item2.Where(r => !hop.Checks.Any(c => c.Method == r.Method))).ToList();
+                continue;
+            }
             hop.Checks = record.Item2;
             hop.ChecksConfirmed = record.Item3;
         }
@@ -338,7 +344,13 @@ class SenderCheck
             story = "Started at a server nobody checked, then went through a Microsoft 365 relay.";
             return;
         }
-        if (ProvesFrom(source.Checks)) return;
+        if (ProvesFrom(source.Checks))
+        {
+            if (source.ChecksConfirmed) return;
+            story = "Started at a server whose pass isn't confirmed, then went through a Microsoft 365 relay.";
+            Add(Level.Warn, "First server", "Not confirmed", "The headers say " + source.FromIp + " passed, but your mail provider didn't confirm that. A sender can add such a result, so don't rely on it." + harmless);
+            return;
+        }
         var spf = source.Checks.FirstOrDefault(r => r.Method == "spf")?.Result ?? "";
         bool failed = spf == "fail" || source.Checks.Any(r => r.Method == "dmarc" && r.Result == "fail");
         bool passedLater = Hops.Skip(Hops.IndexOf(source) + 1).Any(h => h.Checks.Count > 0 && ProvesFrom(h.Checks));

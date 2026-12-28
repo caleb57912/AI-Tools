@@ -62,8 +62,9 @@ class Redactor
         // Gmail's automatic forwarding writes the owner's address as sam+caf_=lee=example.com@gmail.com
         Hide(@"[^\s<>@]{1,320}\+caf_=[^\s<>@]{0,320}@[A-Za-z0-9.-]+", "[recipient]");
 
-        // Mailing lists write the recipient into the bounce address, as in list+sam=example.com@lists.example.org, even when no other header names them
-        Hide(@"[^\s<>@=+]{1,320}=(?=[A-Za-z0-9.-]{1,255}@)[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+(?=@)", "[recipient]");
+        // Mailing lists write the recipient into the bounce address, as in list+sam=example.com@lists.example.org, even when no other header names them.
+        // Labels such as smtp.mailfrom= look alike, and what follows those is the sender.
+        Hide(@"(?<![^\s<>@=+])(?!(?:smtp|header|policy)\.[a-z]+=|envelope-from=)[^\s<>@=+]{1,320}=(?=[A-Za-z0-9.-]{1,255}@)[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+(?=@)", "[recipient]");
         foreach (var address in addresses.Distinct(StringComparer.OrdinalIgnoreCase).OrderByDescending(a => a.Length))
         {
             // Extra text after a plus sign still reaches the same person

@@ -292,6 +292,8 @@ X-Forefront-Antispam-Report: CIP:100.24.129.5;CTRY:US;SCL:-1;SFV:SKN;H:ipw.inkyp
         Is("Script signs are pointed out", Find(check, "Sent by a script").Result == "Nodemailer's _NmP boundary, [127.0.0.1] greeting" && Find(check, "Sent by a script").Level == Level.Warn);
         var unseen = string.Join("\n", EmailHeaders.Parse(Relayed).All.Where(h => !h.Start.Contains("i=1;")).Select(h => h.Name + ": " + h.Raw));
         Is("A first server nobody checked is a warning", SenderCheck.Run(unseen).Verdict == Level.Warn && Find(SenderCheck.Run(unseen), "First server").Result == "Never checked");
+        var vouched = SenderCheck.Run(unseen + "\nAuthentication-Results: spf=pass (sender IP is 198.51.100.94) smtp.mailfrom=example.org; dmarc=pass header.from=example.org");
+        Is("An unconfirmed pass for the first server doesn't count", vouched.Verdict == Level.Warn && Find(vouched, "First server").Result == "Not confirmed" && Find(vouched, "DMARC").Level == Level.Info);
         Is("A first server that passed is not a problem", Find(SenderCheck.Run(Relayed.Replace("spf=fail (sender ip is\r\n 198", "spf=fail (sender ip is\n 198").Replace("dmarc=fail (p=none", "dmarc=pass (p=none")), "First server") == null);
         var pretend = Relayed.Replace("2a01:111:f403:c000::1", "2001:db8:1::1");
         Is("A server only calling itself Microsoft is not a relay", SenderCheck.Run(pretend).Hops.Single(h => h.IsOrigin).FromIp == "2001:db8:1::1");
@@ -361,6 +363,8 @@ X-Forefront-Antispam-Report: CIP:100.24.129.5;CTRY:US;SCL:-1;SFV:SKN;H:ipw.inkyp
         Is("Hides the owner of a forwarded Gmail address", !hide(stranger + "\nReturn-Path: <lee.hidden+caf_=sam=corp.example@gmail.com>" + body).Contains("lee.hidden"));
         foreach (var place in new[] { "corp.example", "outlook.com" })
             Is("Hides a recipient named only in a mailing list's bounce address at " + place, !hide((stranger + "\nReturn-Path: <list-bounces+lee.hidden=" + place + "@lists.example.org>" + body).Replace("To: sam@corp.example", "To: list@lists.example.org")).Contains("lee.hidden"));
+        var dotted = hide("Authentication-Results: mx.corp.example; spf=pass smtp.mailfrom=john.smith@example.net\nX-Other: 1\n" + stranger + "\nReceived-SPF: pass smtp.mailfrom=bounce+lee.hidden=corp.example@example.net envelope-from=jane.doe@example.net" + body);
+        Is("Keeps a sender with a dot in the name, and still hides the recipient", dotted.Contains("smtp.mailfrom=john.smith@example.net") && dotted.Contains("envelope-from=jane.doe@example.net") && !dotted.Contains("lee.hidden"));
         var self = hide((stranger + "\nDelivered-To: lee.hidden@corp.example\nDelivered-To: other@example.org" + body).Replace("From: Bank <billing@example.com>", "From: Lee Hidden <lee.hidden@corp.example>").Replace("To: sam@corp.example", "To: lee.hidden@corp.example"));
         Is("Hides a recipient whose own address was faked as the sender", !self.Contains("lee.hidden@"));
         var cc = hide((stranger + "\nX-Results: smtp.rcpttodomain=corp.example" + body).Replace("billing@example.com", "lee.hidden@corp.example").Replace("To: sam@corp.example", "To: lee.hidden@corp.example\nCc: other@example.org"));
@@ -379,6 +383,7 @@ X-Forefront-Antispam-Report: CIP:100.24.129.5;CTRY:US;SCL:-1;SFV:SKN;H:ipw.inkyp
         var icloud = "Received: from p00-icloudmta-1 by p00-mailgateway-2 with SMTP id 1; Tue, 1 Dec 2026 15:00:07 +0000\nAuthentication-Results: bimi.icloud.com; bimi=skipped\nAuthentication-Results: dmarc.icloud.com; dmarc=pass header.from=example.com\nX-DMARC-Policy: v=DMARC1; p=reject\nAuthentication-Results: dkim-verifier.icloud.com; dkim=pass header.d=example.com\nAuthentication-Results: spf.icloud.com; spf=pass smtp.mailfrom=example.com\nReceived: from mail.example.com (unknown [198.51.100.7]) by p00-icloudmta-1 (Postfix) with ESMTPS id 1; Tue, 1 Dec 2026 15:00:05 +0000" + body;
         check = SenderCheck.Run(icloud);
         Is("iCloud's separate results are put together", check.Verdict == Level.Pass && Find(check, "SPF").Level == Level.Pass && Find(check, "DKIM").Level == Level.Pass);
+        Is("iCloud's separate results are all shown at the stop", string.Join(",", MailRoute.DescribeChecks(check.Hops[0])) == "SPF pass,DKIM pass,DMARC pass");
         Is("iCloud's own servers aren't taken for the sender", check.Hops.Single(h => h.IsOrigin).FromIp == "198.51.100.7");
 
         Console.WriteLine("Smaller fixes (new in 1.5)");
