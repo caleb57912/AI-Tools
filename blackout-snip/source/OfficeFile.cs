@@ -193,6 +193,8 @@ class OfficeFile : ScrubFile
                 AddFound("Spreadsheets stored behind charts");
             }
 
+        // Sheets nobody can open go first, or their text would count as still in use
+        DropUnused();
         if (extension == ".docx") CleanWord();
         if (extension == ".xlsx") CleanExcel();
         if (extension == ".pptx") CleanPowerPoint();
@@ -928,8 +930,7 @@ class OfficeFile : ScrubFile
     {
         using (var again = new OfficeFile(File.ReadAllBytes(path)))
         {
-            var left = again.Found.Where(text => text != "Leftover text that no cell uses").ToList();
-            return left.Count == 0 ? null : "It still has: " + string.Join(", ", left) + ".";
+            return again.Found.Count == 0 ? null : "It still has: " + string.Join(", ", again.Found) + ".";
         }
     }
 }

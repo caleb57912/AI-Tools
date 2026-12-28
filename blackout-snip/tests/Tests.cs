@@ -408,6 +408,19 @@ static class Tests
         Check("PowerPoint: a slide that is no longer listed is gone, and the others stay " + result.Problem, result.Problem == "" && !result.Text.Contains(Secret) && !result.Text.Contains("slide99") && result.Text.Contains("ppt/slides/slide1.xml") && result.Found.Contains("Deleted slides"));
         Check("PowerPoint: ordinary files have none", !Clean(".pptx", slides).Found.Contains("Deleted slides") && !Clean(".xlsx", excel).Found.Contains("Deleted slides"));
 
+        // Excel: the same for a sheet, whose words are kept in a list that all sheets share
+        result = Clean(".xlsx", EditZip(excel, new Dictionary<string, Func<string, string>>
+        {
+            { "xl/worksheets/sheet1.xml", text => Before(text, "</sheetData>", "<row r=\"90\"><c r=\"A90\" t=\"s\"><v>1</v></c></row>") },
+            { "xl/_rels/workbook.xml.rels", relations(relation("rId98", "sharedStrings", "sharedStrings.xml") + relation("rId99", "worksheet", "worksheets/sheet99.xml")) },
+            { "[Content_Types].xml", text => Before(text, "</Types>", "<Override PartName=\"/xl/worksheets/sheet99.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml\"/><Override PartName=\"/xl/sharedStrings.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.sharedStrings+xml\"/>") }
+        }, new Dictionary<string, byte[]>
+        {
+            { "xl/sharedStrings.xml", Encoding.ASCII.GetBytes("<sst xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><si><t>SECRET shared</t></si><si><t>KEEP shared</t></si></sst>") },
+            { "xl/worksheets/sheet99.xml", Encoding.ASCII.GetBytes("<worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><sheetData><row r=\"1\"><c r=\"A1\" t=\"s\"><v>0</v></c></row></sheetData></worksheet>") }
+        }));
+        Check("Excel: a sheet that is no longer listed is gone, with its text " + result.Problem, result.Problem == "" && !result.Text.Contains(Secret) && !result.Text.Contains("sheet99") && result.Text.Contains("KEEP shared") && result.Found.Contains("Deleted slides"));
+
         // PowerPoint: add-ins on the slide, a picture moved sideways inside its crop, and an equation in the speaker notes
         string addIn = "<p:graphicFrame><a:graphic><a:graphicData><we:webextensionref xmlns:we=\"http://schemas.microsoft.com/office/webextensions/webextension/2010/11\" xmlns:r=\"" + Links + "\" r:id=\"rId96\"/></a:graphicData></a:graphic></p:graphicFrame>";
         result = Clean(".pptx", EditZip(slides, new Dictionary<string, Func<string, string>>
