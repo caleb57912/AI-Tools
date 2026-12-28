@@ -43,6 +43,8 @@ class MediaFile : ScrubFile
     Kind kind;
     bool inFragments;
     readonly string source;
+    readonly long openedSize;
+    readonly DateTime openedTime;
     // A change to make while copying: new bytes, or zeros when Data is empty
     struct Patch { public long Start, Length; public byte[] Data; }
     readonly List<Patch> patches = new List<Patch>();
@@ -55,6 +57,9 @@ class MediaFile : ScrubFile
     public MediaFile(string path, string start)
     {
         source = path;
+        var details = new FileInfo(path);
+        openedSize = details.Length;
+        openedTime = details.LastWriteTimeUtc;
         kind = start.StartsWith("fLaC") ? Kind.Flac : start.StartsWith("RIFF") ? Kind.Wav : start.StartsWith("ID3") || start[0] == 0xFF ? Kind.Mp3 : Kind.Mp4;
         using (var file = File.OpenRead(path))
         {
@@ -70,6 +75,9 @@ class MediaFile : ScrubFile
 
     protected override void Write(string path, Action<string> progress, CancellationToken cancel)
     {
+        // What to keep was worked out when the file was opened, so it only fits that version of the file
+        var details = new FileInfo(source);
+        if (details.Exists && (details.Length != openedSize || details.LastWriteTimeUtc != openedTime)) throw new InvalidDataException("This file changed since you opened it. Remove it from the list and open it again.");
         using (var input = File.OpenRead(source))
         using (var output = new FileStream(path, FileMode.Create, FileAccess.ReadWrite))
         {

@@ -437,6 +437,20 @@ static class Tests
         result = Clean(".mov", bought);
         Check("Video: a name inside the sound format is gone " + result.Problem, result.Problem == "" && !result.Text.Contains("pinf") && result.Found.Contains("pinf") && result.Text.Contains("esds"));
 
+        // A recording that is saved again in another program while it is open here
+        string changing = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N") + ".wav"), cleaned = changing + "-clean.wav", refusal = "";
+        try
+        {
+            File.Copy(Path.Combine(folder, "voice.wav"), changing);
+            using (var file = ScrubFile.Open(changing))
+            {
+                using (var stream = new FileStream(changing, FileMode.Append)) stream.Write(new byte[100], 0, 100);
+                try { file.Save(cleaned, text => { }, CancellationToken.None); } catch (InvalidDataException problem) { refusal = problem.Message; }
+            }
+            Check("WAV: a file that changed after it was opened is refused", refusal.Contains("changed since you opened it") && !File.Exists(cleaned));
+        }
+        finally { File.Delete(changing); File.Delete(cleaned); }
+
         // timecode.mov has a track with the name of the clip and the time of day
         result = Clean(".mov", File.ReadAllBytes(Path.Combine(folder, "timecode.mov")));
         Check("Video: the timecode track is gone " + result.Problem, result.Problem == "" && !result.Text.Contains(Secret) && !result.Text.Contains("mhlrtmcd") && result.Found.Contains("Timecode"));

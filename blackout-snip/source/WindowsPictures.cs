@@ -23,7 +23,7 @@ static class WindowsPictures
         }
         catch (Exception problem) when (problem is NotSupportedException || problem is FileFormatException || problem is System.Runtime.InteropServices.COMException || problem is ArgumentException)
         {
-            throw new InvalidDataException("Windows can't read this picture. Install \"HEIF Image Extensions\" or \"WebP Image Extensions\" from the Microsoft Store, or save the picture as JPG first.");
+            throw new InvalidDataException("Windows can't read this picture. Save it as JPG first, or install what it needs from the Microsoft Store: \"HEIF Image Extensions\" and \"HEVC Video Extensions\" for HEIC, \"HEIF Image Extensions\" and \"AV1 Video Extension\" for AVIF, or \"WebP Image Extensions\" for WebP.");
         }
         using (var bitmap = new Bitmap(image.PixelWidth, image.PixelHeight, System.Drawing.Imaging.PixelFormat.Format32bppArgb))
         {

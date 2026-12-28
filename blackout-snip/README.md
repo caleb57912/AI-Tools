@@ -65,7 +65,13 @@ This app shows what it finds and saves a clean copy. Your original file is never
 The app isn't code-signed, which is a paid certificate, so Windows doesn't recognize the publisher.
 
 **Why can't it open my HEIC or WebP picture?**
-Windows needs a free add-on for those. Install **HEIF Image Extensions** or **WebP Image Extensions** from the Microsoft Store.
+Windows needs add-ons from the Microsoft Store for those:
+
+- **HEIC:** HEIF Image Extensions and HEVC Video Extensions. Microsoft may charge a small amount for the second one.
+- **AVIF:** HEIF Image Extensions and AV1 Video Extension.
+- **WebP:** WebP Image Extensions.
+
+You can also save the picture as JPG first, which always works.
 
 ---
 
