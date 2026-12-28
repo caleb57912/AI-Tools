@@ -159,6 +159,16 @@ class OfficeFile : ScrubFile
                 AddFound("Macros and controls");
             }
 
+        // Boxes that showed an add-in. Most come with a plain picture of it for older programs, which can take its place
+        foreach (string name in documents.Keys.ToList())
+            foreach (var addIn in documents[name].Descendants().Where(e => e.Name.LocalName == "webextensionref" && Target(name, (string)e.Attribute(R + "id")) == null).ToList())
+            {
+                var choice = addIn.Ancestors().FirstOrDefault(e => e.Name.LocalName == "AlternateContent");
+                var picture = choice == null ? null : choice.Elements().FirstOrDefault(e => e.Name.LocalName == "Fallback" && e.HasElements);
+                if (picture != null) choice.ReplaceWith(picture.Nodes());
+                else (addIn.Ancestors().FirstOrDefault(e => e.Name.LocalName.EndsWith("Anchor") || e.Name == W + "drawing") ?? choice ?? addIn.Ancestors().FirstOrDefault(e => e.Name.LocalName == "graphicFrame") ?? addIn).Remove();
+            }
+
         // Lines and bars hidden with the chart filter button keep their numbers
         foreach (var hidden in documents.Where(part => part.Key.Contains("/charts/")).SelectMany(part => part.Value.Descendants()).Where(e => Regex.IsMatch(e.Name.LocalName, "^filtered.*Series$")).ToList())
         {
@@ -533,7 +543,7 @@ class OfficeFile : ScrubFile
                 return left >= slideWidth || top >= slideHeight || left + Measure(place.Element(A + "ext"), "cx") <= 0 || top + Measure(place.Element(A + "ext"), "cy") <= 0;
             })) AddWarning("Slide file " + Path.GetFileNameWithoutExtension(name) + " has something parked outside the slide, where a slide show doesn't show it. Zoom out in PowerPoint to see it.");
             if (!Regex.IsMatch(name, "^ppt/notesSlides/", RegexOptions.IgnoreCase)) continue;
-            foreach (var note in root.Descendants(A + "t").Where(e => e.Value.Trim() != "").ToList()) { note.Value = ""; AddFound("Speaker notes"); }
+            foreach (var note in root.Descendants().Where(e => IsText(e) && e.Value.Trim() != "").ToList()) { note.Value = ""; AddFound("Speaker notes"); }
         }
     }
 
@@ -615,7 +625,7 @@ class OfficeFile : ScrubFile
             }
         foreach (var group in places.GroupBy(place => place.Item1, StringComparer.OrdinalIgnoreCase))
         {
-            var cuts = group.Select(place => place.Item2).Where(cut => cut != null && Side(cut, "l") + Side(cut, "t") + Side(cut, "r") + Side(cut, "b") > 0).ToList();
+            var cuts = group.Select(place => place.Item2).Where(cut => cut != null && new[] { "l", "t", "r", "b" }.Any(side => Side(cut, side) > 0)).ToList();
             if (cuts.Count == 0) continue;
             var sides = new[] { "l", "t", "r", "b" }.Select(side => Side(cuts[0], side)).ToArray();
             if (group.Count() > 1 || sides.Any(side => side < 0) || !IsPicture(parts[group.Key])) { AddWarning("A cropped picture still holds the part that was cropped off. In Office use Picture Format > Compress Pictures > Delete cropped areas."); continue; }

@@ -337,6 +337,16 @@ static class Tests
         Check("PowerPoint: text under black is gone, light text on black is kept " + result.Problem, result.Problem == "" && !result.Text.Contains(Secret) && result.Text.Contains("KEEP white") && result.Text.Contains("KEEP cell") && result.Text.Contains("KEEP heading"));
         Check("PowerPoint: the pointer to a removed comment is gone", result.Problem == "" && !PartText(result.Data, "ppt/slides/slide1.xml").Contains("commentRel"));
         Check("PowerPoint: something outside the slide is pointed out", result.Warnings.Contains("outside the slide"));
+        // PowerPoint: add-ins on the slide, a picture moved sideways inside its crop, and an equation in the speaker notes
+        string addIn = "<p:graphicFrame><a:graphic><a:graphicData><we:webextensionref xmlns:we=\"http://schemas.microsoft.com/office/webextensions/webextension/2010/11\" xmlns:r=\"" + Links + "\" r:id=\"rId96\"/></a:graphicData></a:graphic></p:graphicFrame>";
+        result = Clean(".pptx", EditZip(slides, new Dictionary<string, Func<string, string>>
+        {
+            { "ppt/slides/slide1.xml", text => Before(text, "</p:spTree>", addIn + "<mc:AlternateContent xmlns:mc=\"http://schemas.openxmlformats.org/markup-compatibility/2006\"><mc:Choice Requires=\"we\">" + addIn + "</mc:Choice><mc:Fallback><p:pic><p:nvPicPr><p:cNvPr id=\"91\" name=\"x\"/></p:nvPicPr><p:blipFill>" + string.Format(Blip, "rId95") + "<a:srcRect l=\"20000\" r=\"-20000\"/></p:blipFill></p:pic></mc:Fallback></mc:AlternateContent>") },
+            { "ppt/slides/_rels/slide1.xml.rels", relations("<Relationship Id=\"rId96\" Type=\"http://schemas.microsoft.com/office/2011/relationships/webextension\" Target=\"../webextensions/webextension1.xml\"/>" + relation("rId95", "image", "../media/slid.png")) },
+            { "ppt/notesSlides/notesSlide1.xml", text => Before(text, "</a:p>", "<m:r xmlns:m=\"http://schemas.openxmlformats.org/officeDocument/2006/math\"><m:t>SECRET sum</m:t></m:r>") }
+        }, new Dictionary<string, byte[]> { { "ppt/webextensions/webextension1.xml", Encoding.ASCII.GetBytes("<x>SECRET add-in</x>") }, { "ppt/media/slid.png", picture } }));
+        Check("PowerPoint: an add-in and an equation in the notes are gone, and nothing points to them " + result.Problem, result.Problem == "" && !result.Text.Contains(Secret) && !result.Text.Contains("webextension"));
+        Check("PowerPoint: the add-in's picture takes its place, and its shifted crop is pointed out", PartText(result.Data, "ppt/slides/slide1.xml").Contains("rId95") && result.Text.Contains("slid.png") && !PartText(result.Data, "ppt/slides/slide1.xml").Contains("AlternateContent") && result.Warnings.Contains("cropped picture still holds"));
         string master = "ppt/slideMasters/slideMaster1.xml", box = "<p:sp><p:nvSpPr><p:cNvPr id=\"90\" name=\"x\"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr/><p:txBody><a:bodyPr/><a:p>" + run("<a:solidFill><a:schemeClr val=\"{0}\"/></a:solidFill>", "SECRET {0}").Replace("srgbClr val=\"000000\"", "schemeClr val=\"bg1\"").Replace("</a:srgbClr>", "</a:schemeClr>") + "</a:p></p:txBody></p:sp>";
         result = Clean(".pptx", EditZip(slides, new Dictionary<string, Func<string, string>>
         {
