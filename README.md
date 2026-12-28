@@ -4,7 +4,7 @@
 
 **Free, simple tools I built with AI to solve everyday computer headaches.**
 
-<img src="https://img.shields.io/badge/Tools-2_available-2EA043?style=for-the-badge">
+<img src="https://img.shields.io/badge/Tools-3_available-2EA043?style=for-the-badge">
 <img src="https://img.shields.io/badge/Built_with-Claude-D97757?style=for-the-badge&logo=claude&logoColor=white">
 <img src="https://img.shields.io/badge/Price-Free-0A7E8C?style=for-the-badge">
 
@@ -52,6 +52,20 @@ It is not a certified medical device, so do not use it as the only basis for a d
 | Get it for Windows | [**⬇️ Download the app**](https://github.com/caleb57912/AI-Tools/releases/download/dicom-viewer-v1.4.0/DicomViewer.exe) |
 | Follow the steps with pictures | [**How to use it →**](dicom-viewer/how-to-use/) |
 | Read the code | [**Source code →**](dicom-viewer/source/) |
+
+## 📧 Email Header Analyzer
+
+**Got an email that looks off? This reads its hidden headers and tells you whether the sender is real.**
+
+- 🚦 **Answers PASS, WARN or FAIL**, with the reason for each check in plain English
+- 🗺️ **Shows the real route**, including where the email most likely started
+- 🔌 **Works offline** until you ask it to look up who owns an IP address
+
+| I want to... | Go to |
+|---|---|
+| See what it does | [**Email Header Analyzer →**](email-header-analyzer/) |
+| Follow the steps with pictures | [**How to use it →**](email-header-analyzer/how-to-use/) |
+| Read the code | [**Source code →**](email-header-analyzer/source/) |
 
 ## 💡 How these are made
 

@@ -1,0 +1,86 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Text.RegularExpressions;
+
+// Hides recipients, tenant IDs and message IDs in a report, and keeps the evidence about the sender
+class Redactor
+{
+    // ===================== VARIABLES =====================
+    // Only these headers are shown in a redacted report. Any other header may hold private data in a form this app can't read.
+    static readonly string[] ShownHeaders =
+    {
+        "Received", "X-Received", "Authentication-Results", "Authentication-Results-Original", "ARC-Authentication-Results", "Received-SPF",
+        "From", "Sender", "Reply-To", "Return-Path", "Subject", "Date", "MIME-Version", "Content-Type",
+        "X-Mailer", "User-Agent", "X-Originating-IP", "X-Forefront-Antispam-Report", "X-Spam-Flag", "X-Spam-Status"
+    };
+    static readonly string[] RecipientHeaders =
+    {
+        "To", "Cc", "Bcc", "Delivered-To", "X-Original-To", "X-Delivered-To", "Envelope-To", "X-Envelope-To", "Apparently-To", "X-Apparently-To", "X-Rcpt-To", "X-Forwarded-To", "X-Forwarded-For",
+        "Resent-To", "Resent-Cc", "X-MS-Exchange-Organization-OriginalEnvelopeRecipients"
+    };
+    // Server IDs this short identify nothing, and hiding one such as "1" would hide every 1 in the report
+    const int ShortId = 5;
+    // =====================================================
+
+    // Text to hide and what to show instead
+    readonly List<Tuple<Regex, string>> rules = new List<Tuple<Regex, string>>();
+
+    public Redactor(SenderCheck check)
+    {
+        var headers = check.Headers;
+        var people = RecipientHeaders.SelectMany(headers.Named).SelectMany(h => HeaderText.ReadAddresses(h.Raw)).ToList();
+        var addresses = people.Select(p => p.Address).Concat(check.Hops.Select(h => h.For)).Where(a => a.Contains("@")).ToList();
+        var domains = addresses.Select(HeaderText.GetDomain)
+            .Concat(headers.All.SelectMany(h => Regex.Matches(h.Start, @"smtp\.rcpttodomain=([A-Za-z0-9.-]+)", RegexOptions.IgnoreCase).Cast<Match>()).Select(m => m.Groups[1].Value.Trim('.')))
+            .Where(d => d.Contains(".")).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+
+        // Scammers often put their own address in To and hide the real recipient, so keep the sender's address when someone else received it
+        var sender = HeaderText.ReadAddresses(headers.First("From")?.Start).FirstOrDefault();
+        if (sender != null && domains.Any(d => !DomainList.SameOwner(d, sender.Domain)))
+        {
+            addresses.RemoveAll(a => a.Equals(sender.Address, StringComparison.OrdinalIgnoreCase));
+            people.RemoveAll(p => p.Address.Equals(sender.Address, StringComparison.OrdinalIgnoreCase));
+            if (!addresses.Any(a => DomainList.SameOwner(HeaderText.GetDomain(a), sender.Domain))) domains.RemoveAll(d => DomainList.SameOwner(d, sender.Domain));
+        }
+
+        // Hide IDs first, because some contain a recipient's domain
+        foreach (var header in new[] { "Message-ID", "In-Reply-To", "References", "X-Google-Original-Message-ID", "Resent-Message-ID" }.SelectMany(headers.Named))
+            foreach (Match id in Regex.Matches(header.Start, @"[^\s<>]+@[^\s<>]+")) Hide(Regex.Escape(id.Value), "[message ID]");
+        foreach (var hop in check.Hops.Where(h => h.Id.Length > ShortId && !Regex.IsMatch(h.Id, @"^\d+(\.\d+)+$"))) Hide(Edge(hop.Id), "[server ID]");
+        Hide(@"\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b", "[ID]");
+        Hide(@"\b[A-Za-z0-9-]+\.(?:mail\.)?onmicrosoft\.com\b", "[tenant]");
+        foreach (var address in addresses.Distinct(StringComparer.OrdinalIgnoreCase).OrderByDescending(a => a.Length))
+        {
+            Hide(Edge(address), "[recipient]");
+
+            // Mailing services put the recipient in the bounce address as sam=example.com
+            Hide(Edge(address.Replace('@', '=')), "[recipient]");
+        }
+        foreach (var name in people.Select(p => p.Name).Where(n => n.Length > 2 && !n.Contains("@")).Distinct(StringComparer.OrdinalIgnoreCase).OrderByDescending(n => n.Length)) Hide(Edge(name), "[recipient name]");
+
+        // Keep domains like outlook.com and gmail.com, which say nothing about one person and name the mail servers too
+        foreach (var domain in domains.Where(d => !CheckSettings.SameProvider.Any(f => f.Contains(DomainList.GetOwner(d)))).OrderByDescending(d => d.Length))
+        {
+            Hide(Edge(domain), "[recipient domain]");
+            Hide(Edge(domain.Replace('.', '-')), "[recipient domain]");
+        }
+    }
+
+    // Match only whole names, so hiding "Sam" leaves "same" alone
+    static string Edge(string text) => @"(?<![A-Za-z0-9])" + Regex.Escape(text) + @"(?![A-Za-z0-9])";
+
+    void Hide(string pattern, string label) => rules.Add(Tuple.Create(new Regex(pattern, RegexOptions.IgnoreCase), label));
+
+    public string Clean(string text)
+    {
+        foreach (var rule in rules) text = rule.Item1.Replace(text, rule.Item2.Replace("$", "$$"));
+        return text;
+    }
+
+    public string ShowHeader(Header header)
+    {
+        if (RecipientHeaders.Contains(header.Name, StringComparer.OrdinalIgnoreCase)) return "[recipient]";
+        return ShownHeaders.Contains(header.Name, StringComparer.OrdinalIgnoreCase) ? header.Value : "[hidden]";
+    }
+}

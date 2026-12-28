@@ -1,0 +1,102 @@
+name: Email Header Analyzer
+
+# Builds the app and runs every automated check when its code changes. Publishes a download when a version tag is pushed
+on:
+  push:
+    branches: ['**']
+    tags: ['email-header-analyzer-v*']
+    paths:
+      - 'email-header-analyzer/source/**'
+      - 'email-header-analyzer/tests/**'
+      - '.github/workflows/email-header-analyzer.yml'
+
+permissions:
+  contents: read
+
+env:
+  EXE: out/EmailHeaderAnalyzer.exe
+
+defaults:
+  run:
+    shell: pwsh
+
+jobs:
+  test:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Run every check
+        run: email-header-analyzer/tests/run.ps1 "$env:RUNNER_TEMP\pictures"
+
+      - name: Build the app
+        run: dotnet build email-header-analyzer/source -c Release -o out
+
+      - name: Check that the app opens
+        run: |
+          $app = Start-Process $env:EXE -PassThru
+          for ($i = 0; $i -lt 30 -and -not $app.HasExited -and -not $app.MainWindowTitle; $i++) { Start-Sleep 1; $app.Refresh() }
+          if ($app.HasExited) { throw "The app closed on start with exit code $($app.ExitCode)." }
+          $title = $app.MainWindowTitle
+          Stop-Process $app
+          if ($title -notlike 'Email Header Analyzer*') { throw "The app window did not open. Title: '$title'" }
+          "Opened: $title"
+
+      # Pictures of the window with made-up emails, to check how it looks on Windows
+      - name: Keep the app and the pictures
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: app-and-pictures
+          path: |
+            ${{ env.EXE }}
+            ${{ runner.temp }}/pictures/*.png
+          retention-days: 7
+
+  publish:
+    needs: test
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: windows-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build the app
+        run: dotnet build email-header-analyzer/source -c Release -o out
+
+      - name: Publish the download
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $version = $env:GITHUB_REF_NAME -replace '^email-header-analyzer-v', ''
+          $built = (Get-Item $env:EXE).VersionInfo.FileVersion
+          if (-not "$built.".StartsWith("$version.")) { throw "Tag version $version does not match app version $built." }
+          $hash = (Get-FileHash $env:EXE -Algorithm SHA256).Hash.ToLower()
+          [IO.File]::WriteAllText("$PWD/SHA256SUMS.txt", "$hash  EmailHeaderAnalyzer.exe`n")
+          @(
+            'Paste an email''s headers and see whether the sender is real, in plain English.'
+            ''
+            '**Download `EmailHeaderAnalyzer.exe` and open it.** There is nothing to install.'
+            ''
+            '- **Works offline** until you click **Look up IPs**, which sends only public IP addresses to RIPEstat.'
+            '- **A PASS proves the sender''s domain,** not that the sender is honest.'
+            '- **Not code-signed,** so Windows may show a warning the first time.'
+            ''
+            "[How to use it](https://github.com/$env:GITHUB_REPOSITORY/tree/main/email-header-analyzer/how-to-use)"
+            ''
+            '## Check your download'
+            ''
+            'In PowerShell, in the folder you downloaded to. It says `True` when the file is exactly the one published here:'
+            ''
+            '```powershell'
+            "(Get-FileHash .\EmailHeaderAnalyzer.exe).Hash -eq '$hash'"
+            '```'
+          ) | Set-Content notes.md
+          gh release create $env:GITHUB_REF_NAME $env:EXE SHA256SUMS.txt --title "Email Header Analyzer $version" --notes-file notes.md --verify-tag
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
