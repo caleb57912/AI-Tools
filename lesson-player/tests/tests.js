@@ -255,6 +255,17 @@ async function problemTests(t) {
   await page.evaluate(() => { delete video.dataset.measuring; });
   await page.fill('#commentText', '');
 
+  // Clicking a comment before the length is known
+  await t.put('Early.webm', NO_LENGTH);
+  await t.put('Early.webm.notes.json', '{"comments":[{"time":8,"text":"Here"}]}');
+  await page.evaluate(() => { video.addEventListener('loadedmetadata', () => document.querySelector('#comments button').click(), { once: true }); });
+  await t.open('Early.webm');
+  await t.opened('Early.webm');
+  await page.waitForFunction(() => !video.seeking);
+  check('a comment clicked while the length is worked out is not forgotten', Math.abs(await page.evaluate(() => video.currentTime) - 8) < .2);
+  await t.open('Live.webm');
+  await t.opened('Live.webm');
+
   // Permission lost while typing, then given back
   await page.evaluate(() => {
     const real = FileSystemFileHandle.prototype.createWritable;

@@ -435,9 +435,10 @@ async function save(target) {
 }
 
 // ---------- Comments ----------
-// While the length is being worked out the video is far ahead for a moment, and then returns to the start
-const position = () => video.dataset.measuring ? 0 : video.currentTime;
-function seek(time) { video.currentTime = time; }
+// While the length is being worked out the video is far ahead for a moment. It then goes to seekAfter
+let seekAfter = 0;
+const position = () => video.dataset.measuring ? seekAfter : video.currentTime;
+function seek(time) { if (video.dataset.measuring) seekAfter = time; else video.currentTime = time; }
 
 function updateCommentLabel() {
   byId('commentLabel').textContent = 'Comment at ' + formatTime(commentTime ?? position());
@@ -538,11 +539,11 @@ video.onloadedmetadata = () => {
   if (video.duration === Infinity) { video.dataset.measuring = '1'; video.currentTime = 1e7; } else drawMarks();
 };
 video.ondurationchange = () => {
-  if (video.dataset.measuring && Number.isFinite(video.duration)) { delete video.dataset.measuring; video.currentTime = 0; }
+  if (video.dataset.measuring && Number.isFinite(video.duration)) { delete video.dataset.measuring; video.currentTime = seekAfter; seekAfter = 0; }
   drawMarks();
 };
 video.ontimeupdate = () => { if (!video.dataset.measuring) { highlight(); updateCommentLabel(); } };
-video.onemptied = () => { delete video.dataset.measuring; };
+video.onemptied = () => { delete video.dataset.measuring; seekAfter = 0; };
 video.onerror = () => { if (lesson) byId('videoError').textContent = 'This browser can\'t play this video. For an OBS recording in MKV, open OBS, choose File, then Remux Recordings, and open the MP4 it makes. If it is already MP4, it may be damaged, or recorded with an encoder this browser can\'t play. H.264 is the safe choice.'; };
 
 // ---------- Links ----------
@@ -635,9 +636,10 @@ function viewer() {
   const data = JSON.parse(byId('data').textContent);
   const add = (list, ...children) => { const item = document.createElement('li'); item.append(...children); byId(list).append(item); return item; };
   const link = (text, href) => Object.assign(document.createElement('a'), { textContent: text, href, target: '_blank', rel: 'noopener noreferrer' });
+  let measuring = false, seekAfter = 0, last = -1;
   const items = data.comments.map(comment => {
     const jump = Object.assign(document.createElement('button'), { className: 'small', textContent: formatTime(comment.time), title: 'Go to this moment' });
-    jump.onclick = () => { video.currentTime = comment.time; };
+    jump.onclick = () => { if (measuring) seekAfter = comment.time; else video.currentTime = comment.time; };
     return add('comments', jump, Object.assign(document.createElement('div'), { className: 'text', textContent: comment.text }));
   });
   byId('notes').textContent = data.notes;
@@ -645,12 +647,11 @@ function viewer() {
   for (const name of data.files) add('files', link(name, 'files/' + encodeURIComponent(name)));
   // Leave out the sections that have nothing in them
   for (const id of ['comments', 'notes', 'links', 'files']) byId(id).closest('.card').hidden = !byId(id).hasChildNodes();
-  let measuring = false, last = -1;
   video.onloadedmetadata = () => {
     if (!video.videoWidth) byId('videoError').textContent = 'This browser can play the sound of this video but not the picture. Try Edge or Chrome, or a different computer.';
     if (video.duration === Infinity) { measuring = true; video.currentTime = 1e7; }
   };
-  video.ondurationchange = () => { if (measuring && Number.isFinite(video.duration)) { measuring = false; video.currentTime = 0; } };
+  video.ondurationchange = () => { if (measuring && Number.isFinite(video.duration)) { measuring = false; video.currentTime = seekAfter; } };
   video.ontimeupdate = () => {
     if (measuring) return;
     const now = data.comments.findLastIndex(c => c.time <= video.currentTime + 0.05);
