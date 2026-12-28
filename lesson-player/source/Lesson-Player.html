@@ -336,6 +336,7 @@ function readNotes(text) {
 
 async function openLesson(name) {
   if (busy() || !await settle()) return;
+  const before = lesson && lesson.written;
   let file, next = { name, notes: '', comments: [], links: [], modified: 0, written: '', locked: false, dirty: false };
   try { file = await (await folder.getFileHandle(name)).getFile(); }
   catch (e) { return showStatus(`Could not open "${name}". ${reason(e)}`, true); }
@@ -353,7 +354,7 @@ async function openLesson(name) {
   }
   // Reading can take a while, so look again for anything typed since
   if (unfinished() || !await settle() || unfinished()) return;
-  if (lesson && lesson.name === name && lesson.written !== next.written) return openLesson(name);
+  if (lesson && lesson.name === name && lesson.written !== before) return openLesson(name);   // This page saved while reading, so read again
   closeLesson();
   lesson = next;
   showStatus(problem, true);

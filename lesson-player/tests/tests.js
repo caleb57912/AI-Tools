@@ -281,6 +281,19 @@ async function problemTests(t) {
     await t.opened(name + '.mp4');
     check(`${name} notes are left alone`, await page.isDisabled('#notes') && String((await t.files())[name + '.mp4.notes.json']) === text);
   }
+  // Follow the page's own advice: fix the file, then open the video again
+  await t.put('damaged.mp4', MP4);
+  await t.open('damaged.mp4');
+  await t.opened('damaged.mp4');
+  await t.put('damaged.mp4.notes.json', '{"notes":"repaired"}');
+  await t.open('damaged.mp4');
+  await page.waitForFunction(() => lesson && lesson.notes === 'repaired', null, { timeout: 5000 });
+  check('a repaired notes file opens again', await page.isEnabled('#notes') && await page.isHidden('#status'));
+  await t.put('damaged.mp4.notes.json', '{"notes":"from another window"}');
+  await t.open('damaged.mp4');
+  await page.waitForFunction(() => lesson && lesson.notes === 'from another window', null, { timeout: 5000 });
+  check('opening the same video again shows newer notes', true);
+
   await t.put('Empty.mp4', MP4);
   await t.put('Empty.mp4.notes.json', '');
   await t.open('Empty.mp4');
