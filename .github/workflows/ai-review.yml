@@ -136,7 +136,7 @@ jobs:
             jq -r '.summary' <<< "$RESULT"
             if [ "$(jq -r '.problems' <<< "$RESULT")" -gt 0 ]; then
               echo
-              echo 'To have Claude fix these, comment `@claude fix these`.'
+              echo 'To have Claude fix these, comment `@claude fix these`. To fix only some, list them in that one comment. Wait for a fix to finish before asking for another, because requests made before a push are refused.'
             fi
           } > comment.md
           gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" --body-file comment.md
