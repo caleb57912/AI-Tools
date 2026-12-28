@@ -12,3 +12,6 @@ obj/
 
 # Attached to GitHub Releases instead of being committed
 release/
+
+# Downloaded test packages
+node_modules/

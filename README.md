@@ -4,7 +4,7 @@
 
 **Free, simple tools I built with AI to solve everyday computer headaches.**
 
-<img src="https://img.shields.io/badge/Tools-2_available-2EA043?style=for-the-badge">
+<img src="https://img.shields.io/badge/Tools-3_available-2EA043?style=for-the-badge">
 <img src="https://img.shields.io/badge/Built_with-Claude-D97757?style=for-the-badge&logo=claude&logoColor=white">
 <img src="https://img.shields.io/badge/Price-Free-0A7E8C?style=for-the-badge">
 
@@ -52,6 +52,22 @@ It is not a certified medical device, so do not use it as the only basis for a d
 | Get it for Windows | [**⬇️ Download the app**](https://github.com/caleb57912/AI-Tools/releases/download/dicom-viewer-v1.4.0/DicomViewer.exe) |
 | Follow the steps with pictures | [**How to use it →**](dicom-viewer/how-to-use/) |
 | Read the code | [**Source code →**](dicom-viewer/source/) |
+
+## 🎬 Lesson Player
+
+**Made a teaching video? This keeps your comments, notes, links and files with it, and makes a copy you can share.**
+
+<a href="lesson-player/"><img src="lesson-player/images/player.png" alt="Lesson Player showing a made-up lesson with comments beside it" width="720"></a>
+
+- 💬 **Comments jump to their moment** in the video
+- 📤 **Shares as a folder** that people can open and watch, but not edit
+- 🔌 **Works offline**, in Edge or Chrome, with nothing to install
+
+| I want to... | Go to |
+|---|---|
+| See what it does and get it | [**Lesson Player →**](lesson-player/) |
+| Follow the steps with pictures | [**How to use it →**](lesson-player/how-to-use/) |
+| Read the code | [**Source code →**](lesson-player/source/) |
 
 ## 💡 How these are made
 

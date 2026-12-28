@@ -1,0 +1,749 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; media-src blob:; img-src data:; form-action 'none'; base-uri 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lesson Player</title>
+<link rel="icon" href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAABEUlEQVR42mNkQAL2gdf+M9ABHFyvxQhjM9LTYmwOYWIYYMA4UL6HgQEPARZkztm9TjSxxNh5H3EOYGBgYNhw6TlVLQ/QkxzcUUCUA5oLrzM0F14f+ERIC4eQFQXUdAhFaYAaDqFKIqTEISzUcEBtvyZ1CiJSAazgCtAjTh22gomFXB/DCpg3b0gruEREJBnO7nWCO4KFkqAm1XKYHhERSdJCgJI4JjkNZHiYkmyIezhxOWDnSk3iE+GVS6cJxiU+gynOBTp6pgz0ABgOePHsCVWjgFDosBDbcMCXtymJgqHRHiAmIZKrh6JWMXI0IBdKhBxGcVGMbhC2xiyx6YmFmvFJTpQwDaTlo31DeAgMZPccAPuTYalGzen+AAAAAElFTkSuQmCC">
+<style>
+  :root { color-scheme: light dark; --page: light-dark(#f1f4f9, #171a21); --surface: light-dark(#fff, #20242d); --line: light-dark(#d9dfe8, #39404d); --ink: light-dark(#1c2333, #e8ebf1); --muted: light-dark(#5b667a, #a2acbd); --accent: light-dark(#3f51d6, #5f70ea); --link: light-dark(#3f51d6, #a3aeff); --soft: light-dark(#e8ecfc, #2c3350); --bad: light-dark(#c62828, #ff8a80); }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--page); color: var(--ink); font: 15px/1.5 "Segoe UI", system-ui, sans-serif; }
+  header { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; padding: 12px 20px; background: var(--surface); border-bottom: 1px solid var(--line); }
+  h1 { font-size: 19px; margin: 0; }
+  h2 { font-size: 15px; margin: 0 0 8px; }
+  p { margin: 0 0 8px; }
+  .muted { color: var(--muted); font-size: 13px; }
+  .grow { flex: 1; min-width: 0; }
+  button { font: inherit; padding: 6px 14px; border: 1px solid var(--accent); border-radius: 8px; background: var(--accent); color: #fff; cursor: pointer; }
+  button.plain { background: transparent; color: var(--ink); border-color: var(--line); }
+  button.small { padding: 1px 8px; font-size: 13px; }
+  button.danger { background: #c62828; border-color: #c62828; color: #fff; }
+  button:disabled { opacity: .45; cursor: default; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  input[type=text], textarea { width: 100%; font: inherit; color: inherit; background: var(--page); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; }
+  textarea { resize: vertical; }
+  .card { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 14px; min-width: 0; }
+  .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .error { color: var(--bad); font-size: 13px; margin: 6px 0 0; }
+  #status { padding: 8px 20px; background: var(--soft); white-space: pre-line; }
+  #status.fail { color: var(--bad); font-weight: 600; }
+  #status button { margin-left: 10px; }
+  #start, #home { max-width: 640px; margin: 48px auto; }
+  #work { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 16px; padding: 16px 20px; align-items: start; }
+  #work:has(> #right[hidden]) { grid-template-columns: minmax(0, 1fr); }
+  #middle, #middle > div { display: grid; gap: 16px; min-width: 0; }
+  video { display: block; width: 100%; max-height: 62vh; background: #000; border-radius: 8px; }
+  #marks { position: relative; height: 18px; margin: 8px 0; background: var(--page); border: 1px solid var(--line); border-radius: 8px; }
+  #marks button { position: absolute; top: 2px; width: 12px; height: 12px; padding: 0; margin-left: -6px; border-radius: 50%; }
+  #sections { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  #sections .wide { grid-column: 1 / -1; }
+  .list { list-style: none; margin: 0 0 10px; padding: 0; }
+  .list li { padding: 8px; border-radius: 8px; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+  .list li.now { background: var(--soft); }
+  .list .text { white-space: pre-wrap; margin: 4px 0; }
+  .list .row { flex-wrap: nowrap; }
+  #comments { max-height: 56vh; overflow-y: auto; position: relative; }
+  a, .filelink { color: var(--link); }
+  .filelink { background: none; border: 0; padding: 0; text-align: left; text-decoration: underline; }
+  [hidden] { display: none !important; }
+  #right { position: sticky; top: 16px; }
+  @media (max-width: 700px) { #work { grid-template-columns: minmax(0, 1fr); } #right { position: static; } #sections { grid-template-columns: minmax(0, 1fr); } }
+</style>
+</head>
+<body>
+<header>
+  <h1>Lesson Player</h1><span class="muted" id="version"></span>
+  <span class="grow muted" id="folderName"></span>
+  <span class="muted" id="saved" role="status"></span>
+  <button id="changeFolder" class="plain" hidden>Change folder</button>
+  <button id="openVideo" hidden>Open a video</button>
+</header>
+<div id="status" role="status" hidden></div>
+<div id="jobBar" class="row" style="padding:8px 20px" hidden><span id="jobText" role="status"></span><button id="cancelJob" class="plain small">Cancel</button></div>
+
+<section id="start" class="card">
+  <h2>Choose where to save</h2>
+  <p>Pick the folder your recordings are saved in. You only do this once. Example: a folder named Lessons inside Videos.</p>
+  <p class="muted">Browsers don't allow all of Desktop, Documents or Downloads to be picked. A folder inside one of them is fine.</p>
+  <p>Your comments, notes, links and files are saved in that folder, next to each video. Your videos are never changed, and nothing is sent to the internet.</p>
+  <div class="row"><button id="reopen" hidden></button><button id="choose">Choose folder</button></div>
+</section>
+
+<section id="home" class="card" hidden>
+  <h2>Open a video</h2>
+  <p>Pick one of your recordings, then add comments, notes, links and files to it.</p>
+  <div class="row"><button id="homeOpen">Open a video</button></div>
+</section>
+
+<main id="work" hidden>
+  <div id="middle">
+    <div id="player" hidden>
+      <section class="card">
+        <h2 id="title"></h2>
+        <video id="video" controls playsinline></video>
+        <p id="videoError" class="error" role="alert"></p>
+        <div id="marks" aria-label="Comment markers"></div>
+        <label for="commentText" id="commentLabel"></label>
+        <textarea id="commentText" rows="2" placeholder="Type a comment. The video pauses while you write. Enter adds it, Shift+Enter starts a new line."></textarea>
+        <div class="row" style="margin-top:8px"><button id="addComment">Add comment</button></div>
+      </section>
+      <div id="sections">
+        <section class="card wide"><h2><label for="notes">Notes</label></h2><textarea id="notes" rows="8" placeholder="Anything about the whole video"></textarea></section>
+        <section class="card"><h2>Links</h2><ul id="links" class="list"></ul>
+          <input type="text" id="linkUrl" aria-label="Web address" placeholder="Address, example: https://example.com/guide">
+          <input type="text" id="linkTitle" aria-label="Link name" placeholder="Name (optional)" style="margin:6px 0">
+          <button id="addLink">Add link</button><p id="linkError" class="error" role="alert"></p></section>
+        <section class="card"><h2>Resources</h2><ul id="files" class="list"></ul>
+          <button id="addFiles">Add files</button><input type="file" id="filePick" multiple hidden>
+          <p class="muted" style="margin-top:8px">Files are copied into your folder. The originals stay where they are.</p><p id="fileError" class="error" role="alert"></p></section>
+        <section class="card wide"><h2>Share this video</h2>
+          <p>Makes a folder with a copy of the video and a page that people can watch but not edit. Tick what they should see:</p>
+          <div class="row">
+            <label><input type="checkbox" id="shareComments" checked> Comments</label>
+            <label><input type="checkbox" id="shareNotes" checked> Notes</label>
+            <label><input type="checkbox" id="shareLinks" checked> Links</label>
+            <label><input type="checkbox" id="shareFiles" checked> Resources</label>
+          </div>
+          <div class="row" style="margin-top:8px"><button id="share">Make a copy to share</button><span id="shareStatus" class="muted" role="status"></span></div>
+          <p id="shareError" class="error" role="alert"></p></section>
+      </div>
+    </div>
+  </div>
+
+  <aside id="right" class="card" hidden><h2>Comments</h2><p id="noComments" class="muted">No comments yet.</p><ul id="comments" class="list"></ul></aside>
+</main>
+
+<script>
+// ===================== VARIABLES =====================
+const VERSION        = '1.2';
+const VIDEO_TYPES    = ['mp4', 'm4v', 'mov', 'webm', 'mkv'];
+const NOTES_ENDING   = '.notes.json';   // Intro.mp4 -> Intro.mp4.notes.json
+const FILES_ENDING   = ' files';        // Intro.mp4 -> folder "Intro.mp4 files"
+const SHARE_ENDING   = ' to share';     // Intro.mp4 -> folder "Intro to share"
+const SHARE_PAGE     = 'Start here.html';
+const SAVE_DELAY_MS  = 700;
+const COMPARE_BYTES  = 1048576;         // How much of each end is compared to tell two videos apart
+const HIDDEN_FILES   = ['desktop.ini', 'thumbs.db', '.ds_store'];   // Made by Windows and Mac, not by you
+// Safe to show in a browser tab. Everything else is saved as a download instead of opened.
+const OPEN_IN_TAB    = { pdf: 'application/pdf', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', txt: 'text/plain;charset=utf-8', md: 'text/plain;charset=utf-8' };
+// =====================================================
+
+const byId = id => document.getElementById(id);
+const video = byId('video');
+let folder = null, lesson = null, videoUrl = null, commentTime = null, resumeAfter = false, job = null, hint = '';
+const drafts = new Map();   // Comments being edited, and what is typed so far
+
+// ---------- Small helpers ----------
+const extension = name => name.includes('.') ? name.split('.').pop().toLowerCase() : '';
+const baseName = name => name.replace(/\.[^.]+$/, '');
+
+function formatTime(seconds) {
+  const s = Math.max(0, Math.floor(seconds)), h = Math.floor(s / 3600);
+  const pad = n => String(n).padStart(2, '0');
+  return (h ? h + ':' + pad(Math.floor(s / 60) % 60) : Math.floor(s / 60)) + ':' + pad(s % 60);
+}
+
+function showStatus(text, failed, button) {
+  hint = '';
+  byId('status').replaceChildren(text, ...(button ? [button] : []));
+  byId('status').hidden = !text;
+  byId('status').classList.toggle('fail', !!failed);
+}
+
+// A short warning that goes away once it is dealt with
+function showHint(text) { showStatus(text, true); hint = text; }
+function clearHint() { if (hint) showStatus(''); }
+
+// Say what went wrong in plain English, with the browser's own words after it
+function reason(e) {
+  const plain = {
+    NotAllowedError: 'The browser no longer has permission to use the folder. Reload this page and open the folder again.',
+    QuotaExceededError: 'The disk is full. Free some space and try again.',
+    NotFoundError: 'The file or folder was moved, renamed or deleted.',
+    NotReadableError: 'The file can\'t be read. Close any program that is using it, such as OBS, and try again.',
+    NoModificationAllowedError: 'Another program is using the file. Close it and try again.',
+    TypeError: 'The browser doesn\'t allow a file with this name or type.'
+  }[e.name];
+  return plain ? `${plain} (${e.message})` : e.message;
+}
+
+function make(tag, props, ...children) {
+  const node = Object.assign(document.createElement(tag), props);
+  node.append(...children);
+  return node;
+}
+
+// The first click asks, the second one deletes
+function deleteButton(what, action) {
+  const button = make('button', { className: 'plain small', textContent: 'Delete', ariaLabel: 'Delete ' + what });
+  button.onclick = () => {
+    if (button.classList.contains('danger')) return action();
+    button.classList.replace('plain', 'danger');
+    button.textContent = 'Click again to delete';
+    setTimeout(() => { button.classList.replace('danger', 'plain'); button.textContent = 'Delete'; }, 3000);
+  };
+  return button;
+}
+
+async function exists(dir, name) {
+  try { await dir.getFileHandle(name); return true; }
+  catch (e) { if (e.name === 'NotFoundError') return false; if (e.name === 'TypeMismatchError') return true; throw e; }
+}
+
+// Never overwrite: Intro.mp4 becomes Intro (2).mp4
+function numberedName(name, n, isFolder) {
+  const end = extension(name) && !isFolder ? '.' + name.split('.').pop() : '';
+  return `${end ? name.slice(0, -end.length) : name} (${n})${end}`;
+}
+async function freeName(dir, name, isFolder) {
+  let result = name;
+  for (let n = 2; await exists(dir, result); n++) result = numberedName(name, n, isFolder);
+  return result;
+}
+
+// Same size, same start and same end means it is the same recording
+async function sameFile(a, b) {
+  if (a.size !== b.size) return false;
+  for (const from of [0, Math.max(0, a.size - COMPARE_BYTES)]) {
+    const [x, y] = await Promise.all([a, b].map(async file => new Uint8Array(await file.slice(from, from + COMPARE_BYTES).arrayBuffer())));
+    if (x.some((byte, i) => byte !== y[i])) return false;
+  }
+  return true;
+}
+
+// The files a person put in a folder, in name order
+async function listFiles(dir) {
+  const found = [];
+  for await (const [name, handle] of dir.entries()) if (handle.kind === 'file' && !name.endsWith('.crswap') && !HIDDEN_FILES.includes(name.toLowerCase())) found.push([name, handle]);
+  return found.sort((a, b) => a[0].localeCompare(b[0], undefined, { numeric: true }));
+}
+
+// Copy a file and report its progress. A copy that fails or is cancelled is removed.
+async function copyFile(file, dir, name, signal, onBytes) {
+  const handle = await dir.getFileHandle(name, { create: true });
+  const count = new TransformStream({ transform(part, next) { if (onBytes) onBytes(part.byteLength); next.enqueue(part); } });
+  try { await file.stream().pipeThrough(count).pipeTo(await handle.createWritable(), { signal }); }
+  catch (e) { await dir.removeEntry(name).catch(() => {}); throw e; }
+}
+
+// Only one copy runs at a time
+function busy() {
+  if (!job) return false;
+  showHint('Wait for the copy to finish, or cancel it first.');
+  return true;
+}
+
+// Don't lose a comment that was typed but not added
+const hasUnfinished = () => !!byId('commentText').value.trim() || [...drafts].some(([comment, text]) => text.trim() !== comment.text);
+function unfinished() {
+  if (!lesson || !hasUnfinished()) return false;
+  showHint('You typed a comment that isn\'t added yet. Add it or clear it first.');
+  (byId('commentText').value.trim() ? byId('commentText') : byId('comments').querySelector('textarea')).focus();
+  return true;
+}
+
+// Run a long copy with a progress line and a Cancel button
+async function runJob(label, total, work) {
+  const stop = job = new AbortController();
+  let done = 0;
+  const update = () => { byId('jobText').textContent = `${label}: ${Math.floor(done / (total || 1) * 100)}%`; };
+  update();
+  byId('jobBar').hidden = false;
+  try { await work(stop.signal, bytes => { done += bytes; update(); }); }
+  finally { job = null; byId('jobBar').hidden = true; clearHint(); }
+}
+byId('cancelJob').onclick = () => job && job.abort();
+
+// ---------- Remember the folder between visits ----------
+function handleStore(mode, work) {
+  return new Promise((resolve, reject) => {
+    const open = indexedDB.open('lesson-player', 1);
+    open.onupgradeneeded = () => open.result.createObjectStore('folder');
+    open.onerror = () => reject(open.error);
+    open.onsuccess = () => {
+      const db = open.result, tx = db.transaction('folder', mode), request = work(tx.objectStore('folder'));
+      tx.oncomplete = () => { db.close(); resolve(request.result); };
+      tx.onerror = tx.onabort = () => { db.close(); reject(tx.error); };
+    };
+  });
+}
+
+// ---------- Folder and video ----------
+const remember = (key, value) => handleStore('readwrite', store => store.put(value, key)).catch(() => {});
+
+// Show one part of the page: home or player
+function show(part) {
+  byId('home').hidden = part !== 'home';
+  byId('work').hidden = part === 'home';
+  byId('player').hidden = byId('right').hidden = part !== 'player';
+  byId('openVideo').hidden = part === 'home';
+}
+
+async function useFolder(handle, lastVideo) {
+  if (!await settle()) return;
+  for await (const name of handle.keys()) break;   // Fails here if the folder was moved or deleted
+  folder = handle;
+  closeLesson();
+  byId('start').hidden = true;
+  byId('changeFolder').hidden = false;
+  byId('folderName').textContent = 'Folder: ' + handle.name;
+  showStatus('');
+  remember('last', handle);
+  show('home');
+  if (lastVideo && await exists(handle, lastVideo)) await openLesson(lastVideo);
+}
+
+async function pickFolder() {
+  try { await useFolder(await showDirectoryPicker({ id: 'lessons', mode: 'readwrite', startIn: 'videos' })); }
+  catch (e) { if (e.name !== 'AbortError') showStatus('Could not open that folder. ' + reason(e), true); }
+}
+
+// Open a video from the folder, or copy it in first if it is somewhere else
+async function pickVideo() {
+  if (busy() || unfinished()) return;
+  try {
+    const [handle] = await showOpenFilePicker({ id: 'videos', startIn: folder, types: [{ description: 'Videos', accept: { 'video/*': VIDEO_TYPES.map(t => '.' + t) } }] });
+    if (!VIDEO_TYPES.includes(extension(handle.name))) return showStatus(`"${handle.name}" isn't a video this can open. Use one of these types: ${VIDEO_TYPES.join(', ')}.`, true);
+    const inside = await folder.resolve(handle);
+    if (inside && inside.length === 1) return await openLesson(handle.name);
+    const file = await handle.getFile();
+    // Opening the same original again goes back to the copy that has the notes
+    let name = file.name;
+    for (let n = 2; await exists(folder, name); n++) {
+      if (await sameFile(file, await (await folder.getFileHandle(name)).getFile())) return await openLesson(name);
+      name = numberedName(file.name, n);
+    }
+    await runJob('Copying the video into your folder', file.size, (signal, onBytes) => copyFile(file, folder, name, signal, onBytes));
+    await openLesson(name);
+  } catch (e) { if (e.name !== 'AbortError') showStatus('Could not open that video. ' + reason(e), true); }
+}
+
+// ---------- Notes file ----------
+// Keep only the parts we understand, so a damaged or edited file can't break the page
+function readNotes(text) {
+  const data = JSON.parse(text);
+  if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error('not a notes file');
+  if (data.format > 1) throw new Error('made by a newer version');
+  const list = value => Array.isArray(value) ? value : [];
+  return {
+    notes: typeof data.notes === 'string' ? data.notes : '',
+    comments: list(data.comments).filter(c => c && Number.isFinite(c.time) && c.time >= 0 && typeof c.text === 'string').map(c => ({ time: c.time, text: c.text })),
+    links: list(data.links).filter(l => l && cleanUrl(l.url)).map(l => ({ title: String(l.title || l.url), url: cleanUrl(l.url) }))
+  };
+}
+
+async function openLesson(name) {
+  if (busy() || !await settle()) return;
+  let file, next = { name, notes: '', comments: [], links: [], modified: 0, written: '', locked: false, dirty: false };
+  try { file = await (await folder.getFileHandle(name)).getFile(); }
+  catch { return showStatus(`"${name}" is no longer in the folder.`, true); }
+  let problem = '';
+  try {
+    const notesFile = await (await folder.getFileHandle(name + NOTES_ENDING)).getFile();
+    next.modified = notesFile.lastModified;
+    next.written = await notesFile.text();
+    if (next.written) Object.assign(next, readNotes(next.written));   // An empty file has nothing to protect
+  } catch (e) {
+    if (e.name !== 'NotFoundError') {
+      next.locked = true;
+      problem = `The notes file "${name + NOTES_ENDING}" can't be read, so editing is off to protect it. Fix, move or rename that file in your folder, then open the video again.`;
+    }
+  }
+  closeLesson();
+  lesson = next;
+  showStatus(problem, true);
+  show('player');
+  remember('video', name);
+  byId('title').textContent = baseName(name);
+  byId('notes').value = lesson.notes;
+  for (const id of ['notes', 'commentText', 'addComment', 'linkUrl', 'linkTitle', 'addLink', 'share']) byId(id).disabled = lesson.locked;
+  videoUrl = URL.createObjectURL(file);
+  video.src = videoUrl;
+  drawComments(); drawLinks(); updateCommentLabel();
+  await drawFiles();
+}
+
+function closeLesson() {
+  drafts.clear();
+  lesson = null; commentTime = null; resumeAfter = false;
+  video.removeAttribute('src'); video.load();
+  if (videoUrl) URL.revokeObjectURL(videoUrl);
+  videoUrl = null;
+  for (const id of ['videoError', 'linkError', 'fileError', 'saved', 'shareStatus', 'shareError']) byId(id).textContent = '';
+  for (const id of ['commentText', 'linkUrl', 'linkTitle']) byId(id).value = '';
+}
+
+let saveTimer = 0, saving = Promise.resolve();
+function changed() {
+  lesson.dirty = true;
+  byId('saved').textContent = 'Saving…';
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(flush, SAVE_DELAY_MS);
+}
+
+function flush() {
+  clearTimeout(saveTimer);
+  const target = lesson;
+  saving = saving.then(() => save(target));
+  return saving;
+}
+
+// Save everything first. False means saving failed and the reason is on screen.
+async function settle() {
+  await flush();
+  if (lesson && lesson.dirty && !lesson.failed) await flush();   // Something was typed while it was saving
+  return !(lesson && lesson.dirty);
+}
+
+// Write the notes file, unless something else changed it since we read it
+async function save(target) {
+  if (!target || !target.dirty || target.locked) return;
+  const name = target.name + NOTES_ENDING;
+  try {
+    let current = null;
+    try { current = await (await folder.getFileHandle(name)).getFile(); }
+    catch (e) { if (e.name !== 'NotFoundError') throw e; }
+    // A sync program can change the date without changing the text, so check the text too
+    if (current && current.size && current.lastModified !== target.modified && await current.text() !== target.written) throw Object.assign(new Error('The notes file was changed by another window or program. Copy anything new you typed, then reload this page.'), { name: 'Conflict' });
+    target.dirty = false;
+    const handle = await folder.getFileHandle(name, { create: true });
+    const out = await handle.createWritable();
+    const text = JSON.stringify({ app: 'Lesson Player', format: 1, video: target.name, notes: target.notes, comments: target.comments, links: target.links }, null, 2);
+    await out.write(text);
+    await out.close();
+    target.written = text;
+    target.modified = (await handle.getFile()).lastModified;
+    if (lesson === target && !target.dirty) byId('saved').textContent = 'Saved ' + new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+    if (target.failed) { target.failed = false; showStatus(''); }
+  } catch (e) {
+    target.dirty = target.failed = true;
+    byId('saved').textContent = 'Not saved';
+    // Asking for permission again only works from a click
+    const retry = make('button', { className: 'plain small', textContent: 'Try saving again' });
+    retry.onclick = async () => { await folder.requestPermission({ mode: 'readwrite' }).catch(() => {}); flush(); };
+    if (e.name === 'NotAllowedError') showStatus('Your notes are not saved. The browser needs your permission to use the folder again. Click the button and choose Allow.', true, retry);
+    else if (e.name === 'Conflict') showStatus('Your notes are not saved. ' + e.message, true);
+    else showStatus('Your notes are not saved. ' + reason(e), true, retry);
+  }
+}
+
+// ---------- Comments ----------
+function seek(time) { video.currentTime = time; }
+
+function updateCommentLabel() {
+  byId('commentLabel').textContent = 'Comment at ' + formatTime(commentTime ?? video.currentTime);
+}
+
+function drawComments() {
+  lesson.comments.sort((a, b) => a.time - b.time);
+  byId('noComments').hidden = lesson.comments.length > 0;
+  byId('comments').replaceChildren(...lesson.comments.map(comment => {
+    const item = make('li');
+    if (drafts.has(comment)) { fillEditor(item, comment); return item; }
+    const jump = make('button', { className: 'small', textContent: formatTime(comment.time), title: 'Go to this moment' });
+    jump.onclick = () => seek(comment.time);
+    const edit = make('button', { className: 'plain small', textContent: 'Edit', disabled: lesson.locked });
+    const remove = deleteButton('comment', () => { lesson.comments.splice(lesson.comments.indexOf(comment), 1); drawComments(); changed(); });
+    remove.disabled = lesson.locked;
+    const text = make('div', { className: 'text', textContent: comment.text });
+    edit.onclick = () => { drafts.set(comment, comment.text); fillEditor(item, comment); item.querySelector('textarea').focus(); };
+    item.append(make('div', { className: 'row' }, jump, make('span', { className: 'grow' }), edit, remove), text);
+    return item;
+  }));
+  drawMarks();
+  highlight();
+}
+
+// What you type is kept in drafts, so redrawing the list doesn't lose it
+function fillEditor(item, comment) {
+  const box = make('textarea', { rows: 3, value: drafts.get(comment), ariaLabel: 'Edit comment' });
+  const done = make('button', { className: 'small', textContent: 'Save' });
+  const cancel = make('button', { className: 'plain small', textContent: 'Cancel' });
+  const close = () => { drafts.delete(comment); clearHint(); drawComments(); };
+  box.oninput = () => drafts.set(comment, box.value);
+  box.onkeydown = e => {
+    if (e.isComposing) return;
+    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); done.click(); }
+    if (e.key === 'Escape') close();
+  };
+  done.onclick = () => { if (!box.value.trim()) return box.focus(); comment.text = box.value.trim(); close(); changed(); };
+  cancel.onclick = close;
+  item.replaceChildren(box, make('div', { className: 'row' }, done, cancel));
+}
+
+function drawMarks() {
+  const usable = Number.isFinite(video.duration) && video.duration > 0;
+  byId('marks').replaceChildren(...(lesson && usable ? lesson.comments : []).map(comment => {
+    const mark = make('button', { title: formatTime(comment.time) + '  ' + comment.text, ariaLabel: 'Go to comment at ' + formatTime(comment.time) });
+    mark.style.left = Math.min(100, comment.time / video.duration * 100) + '%';
+    mark.onclick = () => { seek(comment.time); showComment(lesson.comments.indexOf(comment)); };
+    return mark;
+  }));
+}
+
+// Scroll the list, not the page
+function showComment(index) { byId('comments').scrollTop = byId('comments').children[index].offsetTop - 40; }
+
+// Highlight the latest comment the video has reached
+let lastNow = -1;
+function highlight() {
+  if (!lesson) return;
+  const now = lesson.comments.findLastIndex(c => c.time <= video.currentTime + 0.05);
+  const items = byId('comments').children;
+  for (let i = 0; i < items.length; i++) items[i].classList.toggle('now', i === now);
+  if (now !== lastNow && items[now] && !video.paused) showComment(now);
+  lastNow = now;
+}
+
+// The comment keeps the moment you started typing
+byId('commentText').oninput = () => {
+  if (byId('commentText').value && commentTime === null) {
+    commentTime = video.currentTime;
+    resumeAfter = !video.paused && !video.ended;
+    video.pause();
+  } else if (!byId('commentText').value) finishTyping();
+  updateCommentLabel();
+};
+function finishTyping() {
+  commentTime = null;
+  if (resumeAfter) video.play().catch(() => {});
+  resumeAfter = false;
+  clearHint();
+}
+function addComment() {
+  const text = byId('commentText').value.trim();
+  if (!text || lesson.locked) return byId('commentText').focus();
+  lesson.comments.push({ time: Math.round((commentTime ?? video.currentTime) * 10) / 10, text });
+  byId('commentText').value = '';
+  finishTyping(); drawComments(); updateCommentLabel(); changed();
+}
+byId('addComment').onclick = addComment;
+byId('commentText').onkeydown = e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); addComment(); } };
+byId('notes').oninput = () => { lesson.notes = byId('notes').value; changed(); };
+
+// ---------- Video ----------
+// Recordings can lack a length. Jumping far ahead makes the browser work it out.
+video.onloadedmetadata = () => {
+  // The browser plays the sound and says nothing when it can't show the picture
+  if (!video.videoWidth) byId('videoError').textContent = 'This browser can play the sound of this video but not the picture. In OBS, open Settings, then Output, and choose an H.264 encoder for your next recording.';
+  if (video.duration === Infinity) { video.dataset.measuring = '1'; video.currentTime = 1e7; } else drawMarks();
+};
+video.ondurationchange = () => {
+  if (video.dataset.measuring && Number.isFinite(video.duration)) { delete video.dataset.measuring; video.currentTime = 0; }
+  drawMarks();
+};
+video.ontimeupdate = () => { if (!video.dataset.measuring) { highlight(); updateCommentLabel(); } };
+video.onemptied = () => { delete video.dataset.measuring; };
+video.onerror = () => { if (lesson) byId('videoError').textContent = 'This browser can\'t play this video. For an OBS recording in MKV, open OBS, choose File, then Remux Recordings, and open the MP4 it makes. If it is already MP4, it may be damaged, or recorded with an encoder this browser can\'t play. H.264 is the safe choice.'; };
+
+// ---------- Links ----------
+function cleanUrl(text) {
+  text = String(text || '').trim();
+  if (!text || /\s/.test(text)) return '';
+  if (!/^[a-z][a-z0-9+.-]*:/i.test(text) || /^[^/:]+:\d+(\/|$)/.test(text)) text = 'https://' + text;
+  try {
+    const url = new URL(text);
+    return ['http:', 'https:'].includes(url.protocol) && (url.hostname.includes('.') || url.hostname === 'localhost') ? url.href : '';
+  } catch { return ''; }
+}
+
+function drawLinks() {
+  byId('links').replaceChildren(...lesson.links.map(link => {
+    const remove = deleteButton('link', () => { lesson.links.splice(lesson.links.indexOf(link), 1); drawLinks(); changed(); });
+    remove.disabled = lesson.locked;
+    return make('li', { className: 'row' }, make('a', { className: 'grow', href: link.url, target: '_blank', rel: 'noopener noreferrer', textContent: link.title, title: link.url }), remove);
+  }));
+}
+
+function addLink() {
+  const url = cleanUrl(byId('linkUrl').value);
+  byId('linkError').textContent = url ? '' : 'Enter a web address, like https://example.com/guide';
+  if (!url) return byId('linkUrl').focus();
+  lesson.links.push({ title: byId('linkTitle').value.trim() || url, url });
+  byId('linkUrl').value = byId('linkTitle').value = '';
+  drawLinks(); changed();
+}
+byId('addLink').onclick = addLink;
+byId('linkUrl').onkeydown = byId('linkTitle').onkeydown = e => { if (e.key === 'Enter') addLink(); };
+
+// ---------- Resources ----------
+async function drawFiles() {
+  const target = lesson;
+  let dir = null, entries = [];
+  try {
+    dir = await folder.getDirectoryHandle(target.name + FILES_ENDING);
+    entries = await listFiles(dir);
+  } catch (e) { if (e.name !== 'NotFoundError' && lesson === target) byId('fileError').textContent = 'Could not read the files. ' + reason(e); }
+  if (lesson !== target) return;
+  byId('files').replaceChildren(...entries.map(([name, handle]) => {
+    const open = make('button', { className: 'filelink', textContent: name, title: OPEN_IN_TAB[extension(name)] ? 'Open in a new tab' : 'Save a copy to Downloads' });
+    open.onclick = () => openFile(name, handle);
+    const remove = deleteButton('file ' + name, async () => {
+      try { await dir.removeEntry(name); } catch (e) { byId('fileError').textContent = 'Could not delete the file. ' + reason(e); }
+      if (lesson === target) await drawFiles();
+    });
+    return make('li', { className: 'row' }, make('span', { className: 'grow' }, open), remove);
+  }));
+}
+
+async function openFile(name, handle) {
+  byId('fileError').textContent = '';
+  try {
+    const file = await handle.getFile(), type = OPEN_IN_TAB[extension(name)];
+    const url = URL.createObjectURL(new Blob([file], { type: type || 'application/octet-stream' }));
+    const link = make('a', { href: url, rel: 'noopener' });
+    if (type) link.target = '_blank'; else link.download = name;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+  } catch (e) { byId('fileError').textContent = `Could not open "${name}". ${reason(e)}`; }
+}
+
+byId('addFiles').onclick = () => busy() || byId('filePick').click();
+byId('filePick').onchange = async () => {
+  const picked = [...byId('filePick').files], target = lesson, problems = [];
+  byId('filePick').value = '';
+  if (!picked.length || busy()) return;
+  byId('fileError').textContent = '';
+  try {
+    const dir = await folder.getDirectoryHandle(target.name + FILES_ENDING, { create: true });
+    await runJob('Copying files', picked.reduce((sum, file) => sum + file.size, 0), async (signal, onBytes) => {
+      for (const file of picked) {
+        // One file that can't be copied doesn't stop the others
+        try { await copyFile(file, dir, await freeName(dir, file.name), signal, onBytes); }
+        catch (e) { if (e.name === 'AbortError') throw e; problems.push(`Could not copy "${file.name}". ${reason(e)}`); }
+      }
+    });
+  } catch (e) { if (e.name !== 'AbortError') problems.push('Could not copy the files. ' + reason(e)); }
+  if (lesson !== target) return;
+  byId('fileError').textContent = problems.join(' ');
+  await drawFiles();
+};
+
+// ---------- Sharing ----------
+// This runs inside the shared page. It only reads, so viewers have nothing to edit.
+function viewer() {
+  const byId = id => document.getElementById(id), video = byId('video');
+  const data = JSON.parse(byId('data').textContent);
+  const add = (list, ...children) => { const item = document.createElement('li'); item.append(...children); byId(list).append(item); return item; };
+  const link = (text, href) => Object.assign(document.createElement('a'), { textContent: text, href, target: '_blank', rel: 'noopener noreferrer' });
+  const items = data.comments.map(comment => {
+    const jump = Object.assign(document.createElement('button'), { className: 'small', textContent: formatTime(comment.time), title: 'Go to this moment' });
+    jump.onclick = () => { video.currentTime = comment.time; };
+    return add('comments', jump, Object.assign(document.createElement('div'), { className: 'text', textContent: comment.text }));
+  });
+  byId('notes').textContent = data.notes;
+  for (const l of data.links) add('links', link(l.title, l.url));
+  for (const name of data.files) add('files', link(name, 'files/' + encodeURIComponent(name)));
+  // Leave out the sections that have nothing in them
+  for (const id of ['comments', 'notes', 'links', 'files']) byId(id).closest('.card').hidden = !byId(id).hasChildNodes();
+  let measuring = false, last = -1;
+  video.onloadedmetadata = () => {
+    if (!video.videoWidth) byId('videoError').textContent = 'This browser can play the sound of this video but not the picture. Try Edge or Chrome, or a different computer.';
+    if (video.duration === Infinity) { measuring = true; video.currentTime = 1e7; }
+  };
+  video.ondurationchange = () => { if (measuring && Number.isFinite(video.duration)) { measuring = false; video.currentTime = 0; } };
+  video.ontimeupdate = () => {
+    if (measuring) return;
+    const now = data.comments.findLastIndex(c => c.time <= video.currentTime + 0.05);
+    items.forEach((item, i) => item.classList.toggle('now', i === now));
+    if (now !== last && items[now] && !video.paused) byId('comments').scrollTop = items[now].offsetTop - 40;
+    last = now;
+  };
+  video.onerror = () => { byId('videoError').textContent = 'The video can\'t be played. Keep this page in the same folder as the video, and if it came as a zip file, extract it first. If it still fails, try Edge or Chrome.'; };
+  video.src = encodeURIComponent(data.video);
+}
+
+function sharePage(data) {
+  const plain = text => text.replace(/[&<>"]/g, c => `&#${c.charCodeAt(0)};`);
+  const json = JSON.stringify(data).replace(/</g, '\\u003c');   // Text can't break out of the data block
+  const end = '</' + 'script>';
+  return `<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; media-src 'self' file:; form-action 'none'; base-uri 'none'">
+<meta name="referrer" content="no-referrer"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${plain(data.title)}</title><style>${document.querySelector('style').textContent}
+#notes { white-space: pre-wrap; overflow-wrap: anywhere; }</style></head><body>
+<header><h1>${plain(data.title)}</h1></header>
+<main id="work"><div id="middle"><section class="card"><video id="video" controls playsinline></video><p id="videoError" class="error" role="alert"></p></section>
+<div id="sections"><section class="card wide"><h2>Notes</h2><div id="notes"></div></section>
+<section class="card"><h2>Links</h2><ul id="links" class="list"></ul></section><section class="card"><h2>Resources</h2><ul id="files" class="list"></ul></section></div></div>
+<aside id="right" class="card"><h2>Comments</h2><ul id="comments" class="list"></ul></aside></main>
+<script type="application/json" id="data">${json}${end}
+<script>${formatTime}
+(${viewer})();${end}
+</body></html>`;
+}
+
+async function shareLesson() {
+  if (busy() || unfinished()) return;
+  const target = lesson, home = folder;
+  const pick = id => byId(id).checked;
+  const data = { title: baseName(target.name), video: target.name, notes: pick('shareNotes') ? target.notes : '', comments: pick('shareComments') ? target.comments.map(c => ({ ...c })) : [], links: pick('shareLinks') ? target.links.map(l => ({ ...l })) : [], files: [] };
+  const wantFiles = pick('shareFiles');
+  const say = (id, text) => { if (lesson === target) byId(id).textContent = text; };
+  let name = '', made = false;
+  byId('share').disabled = true;
+  say('shareStatus', '');
+  say('shareError', '');
+  try {
+    const sources = [];
+    if (wantFiles) try {
+      const dir = await home.getDirectoryHandle(target.name + FILES_ENDING);
+      for (const [file, handle] of await listFiles(dir)) sources.push([file, await handle.getFile()]);
+    } catch (e) { if (e.name !== 'NotFoundError') throw e; }
+    const movie = await (await home.getFileHandle(target.name)).getFile();
+    name = await freeName(home, data.title + SHARE_ENDING, true);
+    const out = await home.getDirectoryHandle(name, { create: true });
+    made = true;
+    await runJob('Making the copy', sources.reduce((sum, [, file]) => sum + file.size, movie.size), async (signal, onBytes) => {
+      await copyFile(movie, out, target.name, signal, onBytes);
+      if (sources.length) {
+        const dir = await out.getDirectoryHandle('files', { create: true });
+        for (const [file, content] of sources) { await copyFile(content, dir, file, signal, onBytes); data.files.push(file); }
+      }
+      signal.throwIfAborted();
+      const page = await (await out.getFileHandle(SHARE_PAGE, { create: true })).createWritable();
+      await page.write(sharePage(data));
+      await page.close();
+    });
+    say('shareStatus', `Done. Send the whole folder "${name}" from inside "${home.name}". People open "${SHARE_PAGE}" in it.`);
+  } catch (e) {
+    // Remove only the unfinished folder made above
+    if (made) await home.removeEntry(name, { recursive: true }).catch(() => {});
+    if (e.name === 'AbortError') say('shareStatus', 'Cancelled. Nothing was kept.');
+    else say('shareError', 'Could not make the copy. ' + reason(e));
+  }
+  byId('share').disabled = !!lesson && lesson.locked;
+}
+byId('share').onclick = shareLesson;
+
+// ---------- Start ----------
+byId('openVideo').onclick = byId('homeOpen').onclick = pickVideo;
+byId('version').textContent = 'v' + VERSION;
+byId('choose').onclick = pickFolder;
+byId('changeFolder').onclick = () => busy() || unfinished() || pickFolder();
+document.addEventListener('visibilitychange', () => { if (document.hidden) flush(); });
+addEventListener('beforeunload', e => { if ((lesson && (lesson.dirty || hasUnfinished())) || job) e.preventDefault(); });
+
+if (!window.showDirectoryPicker || !window.showOpenFilePicker) {
+  byId('choose').disabled = true;
+  showStatus('This browser can\'t save into your folders. Right-click this file, choose Open with, then Microsoft Edge or Google Chrome.', true);
+} else handleStore('readonly', store => store.get('last')).then(handle => {
+  if (!handle || folder) return;
+  byId('reopen').textContent = `Open "${handle.name}" again`;
+  byId('reopen').hidden = false;
+  byId('choose').className = 'plain';
+  byId('choose').textContent = 'Choose another folder';
+  byId('reopen').onclick = async () => {
+    try {
+      if (await handle.requestPermission({ mode: 'readwrite' }) === 'granted') await useFolder(handle, await handleStore('readonly', store => store.get('video')));
+      else showStatus('The browser needs your permission to open that folder. Click the button again and choose Allow.', true);
+    } catch (e) { showStatus('Could not open that folder. Choose it again if it was moved. ' + reason(e), true); }
+  };
+}).catch(() => {});
+</script>
+</body>
+</html>
