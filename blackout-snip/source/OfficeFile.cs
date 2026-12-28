@@ -203,6 +203,7 @@ class OfficeFile : ScrubFile
         CleanLinks();
 
         // Be honest about anything this doesn't know how to check
+        foreach (var document in documents.Values) FindPasswords(document.Root);
         foreach (string name in parts.Keys)
             if (IsIn(name, "embeddings")) AddWarning("Another file is embedded inside (" + Path.GetFileName(name) + "). It was not cleaned. Delete it in Office if you don't need it.");
             else if (!Regex.IsMatch(name, Known, RegexOptions.IgnoreCase) && !(documents.ContainsKey(name) && documents[name].Root.Name == X + "worksheet")) AddWarning("Part \"" + name + "\" is not one this tool knows, so it was kept as it is.");
@@ -539,6 +540,13 @@ class OfficeFile : ScrubFile
         int index = 0;
         foreach (var entry in documents["xl/sharedStrings.xml"].Root.Elements(X + "si"))
             if (!used.Contains(index++.ToString()) && entry.Value != "") { entry.ReplaceNodes(new XElement(X + "t")); AddFound("Leftover text that no cell uses"); }
+    }
+
+    // A lock against editing keeps a scrambled form of its password. Taking it out would unlock the file, so that is left to the user.
+    void FindPasswords(XElement root)
+    {
+        if (root.DescendantsAndSelf().Where(e => Regex.IsMatch(e.Name.LocalName, "^(sheetProtection|workbookProtection|protectedRange|documentProtection|writeProtection)$")).Attributes().Any(a => a.Value != "" && Regex.IsMatch(a.Name.LocalName, "^(hash|password|.*Password|.*[hH]ashValue)$")))
+            AddWarning("It is locked against editing with a password. A scrambled form of that password is STILL IN THE FILE, and a short one can be guessed from it. Remove the protection in Office first if you use that password elsewhere.");
     }
 
     // The cells in the heading row of each table on a sheet, such as A1, B1 and C1

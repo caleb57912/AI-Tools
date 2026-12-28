@@ -363,6 +363,12 @@ static class Tests
         result = Clean(".xlsx", EditZip(excel, new Dictionary<string, Func<string, string>> { { "xl/styles.xml", text => tinted(text, "0.5") } }));
         Check("Excel: a grey cell is kept", result.Text.Contains("SECRET covered"));
 
+        // Excel and Word: the scrambled password of a lock against editing
+        Func<string, string> locked = added => Clean(".xlsx", EditZip(excel, new Dictionary<string, Func<string, string>> { { sheet, text => text.Replace("</sheetData>", "</sheetData><sheetProtection sheet=\"1\"" + added + "/>") } })).Warnings;
+        Check("Excel: a scrambled password is pointed out, and a lock without one isn't", locked(" password=\"CC1A\"").Contains("scrambled form") && !locked("").Contains("scrambled form"));
+        result = Clean(".docx", EditZip(word, new Dictionary<string, Func<string, string>> { { "word/settings.xml", text => Before(text, "</w:settings>", "<w:documentProtection w:edit=\"readOnly\" w:enforcement=\"1\" w:hash=\"abc=\" w:salt=\"def=\"/>") } }));
+        Check("Word: a scrambled password is pointed out " + result.Problem, result.Problem == "" && result.Warnings.Contains("scrambled form"));
+
         // Excel: sheets in a folder of another name, which other programs can use
         byte[] moved = Rename(excel, "xl/worksheets/sheet1", "xl/pages/sheet1", "xl/worksheets/sheet2", "xl/pages/sheet2", "xl/worksheets/_rels/sheet1", "xl/pages/_rels/sheet1");
         moved = EditZip(moved, new Dictionary<string, Func<string, string>> { { "xl/_rels/workbook.xml.rels", text => text.Replace("worksheets/", "pages/") }, { "[Content_Types].xml", text => text.Replace("/xl/worksheets/", "/xl/pages/") } });
