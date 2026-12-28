@@ -32,6 +32,22 @@ Pick a tool below. Each one has its own page that explains what it does, how to 
 | Use it on a Mac or Linux computer | [**Browser version →**](password-cleanup-tool/browser-version/) |
 | Read the code | [**Source code →**](password-cleanup-tool/source/) |
 
+## ⬛ Blackout Snip
+
+**About to share a file? This removes what is hiding in it, and blacks out what you mark for good.**
+
+<a href="blackout-snip/"><img src="blackout-snip/images/marked.png" alt="Blackout Snip with a card number blacked out on a made-up invoice" width="720"></a>
+
+- 🕵️ **Finds hidden details** such as photo locations, authors, comments and deleted text
+- ⬛ **Erases for real**, with nothing left under the black box
+- 🔌 **Works offline**, and never changes your original file
+
+| I want to... | Go to |
+|---|---|
+| See what it does | [**Blackout Snip →**](blackout-snip/) |
+| Follow the steps with pictures | [**How to use it →**](blackout-snip/how-to-use/) |
+| Read the code | [**Source code →**](blackout-snip/source/) |
+
 ## 🩻 DICOM Viewer
 
 **Got medical scans on a disc or in a folder? This opens them, with the tools for reading them.**

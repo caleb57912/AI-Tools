@@ -6,6 +6,8 @@
     <AssemblyName>Tests</AssemblyName>
     <StartupObject>Tests</StartupObject>
     <DebugType>none</DebugType>
+    <!-- The app's own version number, so the pictures show the right one -->
+    <Version>$([System.Text.RegularExpressions.Regex]::Match($([System.IO.File]::ReadAllText('$(MSBuildThisFileDirectory)../source/BlackoutSnip.csproj')), '[0-9]+\.[0-9]+\.[0-9]+(?=\x3C/Version)').Value)</Version>
     <!-- Same display settings as the app, so sizes match -->
     <ApplicationManifest>../source/app.manifest</ApplicationManifest>
   </PropertyGroup>

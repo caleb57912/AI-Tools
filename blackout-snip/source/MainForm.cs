@@ -215,7 +215,7 @@ class MainForm : Form
         section("CHECK THESE YOURSELF", file.Warnings);
         section("WILL BE REMOVED", file.Found);
         if (file.Found.Count == 0) text.AppendLine(file is SnipFile ? "Nothing hidden. A new snip is only pixels." : "No hidden details were found.");
-        if (file.PageCount > 0 && !(file is SnipFile)) text.AppendLine().AppendLine("Already marked in black? Tick \"Show faint marks\" to be sure nothing shows through.");
+        if (file.PageCount > 0 && !(file is SnipFile)) text.Append(file.Found.Count == 0 ? Environment.NewLine : "").AppendLine("Already marked in black? Tick \"Show faint marks\" to be sure nothing shows through.");
         return text.ToString();
     }
 
