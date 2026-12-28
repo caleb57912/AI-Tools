@@ -110,8 +110,26 @@ class IpLookup
 
     async Task AskBlocklists(IpInfo info, Action changed, CancellationToken stop)
     {
+        // When asking again, the finished answer from last time stays until there is a new one
+        var before = info.ListsDone ? Tuple.Create(info.ListedOn, info.ListsChecked, info.ListsFailed) : null;
         info.ListsAsked = true;
+        info.ListsDone = false;
+        try { await WaitForBlocklists(info, changed, stop); }
+        finally
+        {
+            if (!info.ListsDone && before != null)
+            {
+                info.ListedOn = before.Item1;
+                info.ListsChecked = before.Item2;
+                info.ListsFailed = before.Item3;
+                info.ListsDone = true;
+            }
+        }
+        changed();
+    }
 
+    async Task WaitForBlocklists(IpInfo info, Action changed, CancellationToken stop)
+    {
         // Wait while RIPEstat is still working, but give up soon when it can't be reached
         int failures = 0;
         for (int i = 0; i < LookupSettings.BlocklistTries && !info.ListsDone && failures < 2; i++)
@@ -123,7 +141,6 @@ class IpLookup
             failures = info.Failed.Contains("blocklists") ? failures + 1 : 0;
         }
         if (!info.ListsDone) AddFailed(info, "blocklists");
-        changed();
     }
 
     static void AddFailed(IpInfo info, string part) { if (!info.Failed.Contains(part)) info.Failed.Add(part); }

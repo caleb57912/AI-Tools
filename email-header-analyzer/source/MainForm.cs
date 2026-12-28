@@ -359,7 +359,8 @@ class MainForm : Form
         {
             await Task.WhenAll(wanted.Select(async ip =>
             {
-                var info = known[ip] = new IpInfo { Ip = ip };
+                // Add to what an earlier click found, so a retry that fails can't lose it
+                if (!known.TryGetValue(ip, out var info)) info = known[ip] = new IpInfo { Ip = ip };
                 await service.Look(info, ip == origin, show, stop.Token);
                 finished++;
                 show();
@@ -375,7 +376,12 @@ class MainForm : Form
             if (!IsDisposed) { lookupButton.Text = LookupText; UpdateButtons(); }
 
             // Draw once more, so nothing keeps saying it is still being looked up
-            if (!IsDisposed && check == current) ShowView();
+            if (!IsDisposed && check == current)
+            {
+                current.AddLookups(known);
+                ShowVerdict();
+                ShowView();
+            }
         }
     }
 

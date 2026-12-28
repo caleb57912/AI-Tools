@@ -451,6 +451,8 @@ X-Forefront-Antispam-Report: CIP:100.24.129.5;CTRY:US;SCL:-1;SFV:SKN;H:ipw.inkyp
         Is("Hides the owner of a forwarded Gmail address", !hide(stranger + "\nReturn-Path: <lee.hidden+caf_=sam=corp.example@gmail.com>" + body).Contains("lee.hidden"));
         foreach (var place in new[] { "corp.example", "outlook.com" })
             Is("Hides a recipient named only in a mailing list's bounce address at " + place, !hide((stranger + "\nReturn-Path: <list-bounces+lee.hidden=" + place + "@lists.example.org>" + body).Replace("To: sam@corp.example", "To: list@lists.example.org")).Contains("lee.hidden"));
+        var onlyDomain = hide("X-Results: smtp.rcpttodomain=corp.example smtp.mailfrom=billing@example.com\n" + stranger + body.Replace("To: sam@corp.example", "To: billing@example.com").Replace("Subject: Hello", "Subject: Invoice for lee.hidden@corp.example").Replace("From: Bank", "From: \"lee.hidden@corp.example\""));
+        Is("Hides a recipient's address that only the subject and sender name show", !onlyDomain.Contains("lee.hidden") && onlyDomain.Contains("billing@example.com"));
         foreach (var to in new[] { "lee.hidden+news@corp.example", "lee.hidden@corp.example" })
             Is("Hides a plus address inside a bounce address, sent to " + to, !hide((stranger + "\nReturn-Path: <bounces+123-lee.hidden+news=corp.example@mail.shop.example>" + body).Replace("To: sam@corp.example", "To: " + to)).Contains("lee.hidden"));
         var dotted = hide("Authentication-Results: mx.corp.example; spf=pass smtp.mailfrom=john.smith@example.net\nX-Other: 1\n" + stranger + "\nReceived-SPF: pass smtp.mailfrom=bounce+lee.hidden=corp.example@example.net envelope-from=jane.doe@example.net" + body);
@@ -647,6 +649,18 @@ X-Forefront-Antispam-Report: CIP:100.24.129.5;CTRY:US;SCL:-1;SFV:SKN;H:ipw.inkyp
             Call(lookupButton, "OnClick", EventArgs.Empty);
             for (int i = 0; i < 100 && !stuck.IsCompleted; i++) { Application.DoEvents(); System.Threading.Thread.Sleep(20); }
             Is("Stop ends the lookup", stuck.Status == TaskStatus.RanToCompletion && lookupButton.Text == "Look up IPs" && Part<Label>(form, "lookupLabel").Text == "Stopped");
+            System.Func<bool> kept = () => verdict.Text.StartsWith("[WARN]") && Convert.ToString(grid.Rows[0].Cells[1].Value) == "Falkenstein, Germany";
+            Is("Stopping a second lookup keeps the first answers", kept());
+            foreach (var offline in new[] { true, false })
+            {
+                var again = (Task)typeof(MainForm).GetMethod("LookUp", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).Invoke(form, new object[] { new IpLookup((a, s) => {
+                    if (offline || !a.Contains("blocklists")) throw new HttpRequestException();
+                    return Task.FromResult("{\"status\":\"ok\",\"data\":{\"pending_results\":true,\"blocklists\":{},\"data\":{\"b\":{\"status\":\"notlisted\"}}}}"); }) });
+                for (int i = 0; i < 20; i++) { Application.DoEvents(); System.Threading.Thread.Sleep(20); }
+                if (!again.IsCompleted) Call(lookupButton, "OnClick", EventArgs.Empty);
+                for (int i = 0; i < 400 && !again.IsCompleted; i++) { Application.DoEvents(); System.Threading.Thread.Sleep(20); }
+                Is(offline ? "A second lookup without internet keeps the blocklist warning" : "An unfinished blocklist answer doesn't replace a finished one", again.Status == TaskStatus.RanToCompletion && kept());
+            }
             looking = (Task)typeof(MainForm).GetMethod("LookUp", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).Invoke(form, new object[] { new IpLookup(Answer) });
             for (int i = 0; i < 200 && !looking.IsCompleted; i++) { Application.DoEvents(); System.Threading.Thread.Sleep(20); }
             Call(Part<Button>(form, "routeButton"), "OnClick", EventArgs.Empty);

@@ -80,6 +80,10 @@ class Redactor
         // Labels such as smtp.mailfrom= look alike, and what follows those is the sender.
         Hide(@"(?<![^\s<>@=+])(?!(?:smtp|header|policy)\.[a-z]+=|envelope-from=)[^\s<>@=+]{1,320}=(?=[A-Za-z0-9.-]{1,255}@)[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+(?=@)", "[recipient]");
 
+        // When only the domain is known, the full address can still be in the subject or a name, so hide everyone there
+        foreach (var domain in receivedAt.Where(d => d.Contains(".") && domains.Contains(d, StringComparer.OrdinalIgnoreCase)).Distinct(StringComparer.OrdinalIgnoreCase))
+            Hide(@"(?<![^\s<>@""'(=:;,\[])[^\s<>@""'(=:;,\[]{1,320}@" + Regex.Escape(domain) + @"(?![A-Za-z0-9])", "[someone at recipient domain]");
+
         // Tenant names come after whole addresses, or the part before the @ would stay
         Hide(@"\b[A-Za-z0-9-]+\.(?:mail\.)?onmicrosoft\.com\b", "[tenant]");
         foreach (var name in people.Select(p => p.Name).Where(n => n.Length > 2 && !n.Contains("@")).Distinct(StringComparer.OrdinalIgnoreCase).OrderByDescending(n => n.Length)) Hide(NamePattern(name), "[recipient name]");
