@@ -33,7 +33,7 @@ class OfficeFile : ScrubFile
         @"|^xl/(workbook\d*|styles|sharedStrings|metadata)\.xml$|^xl/(ctrlProps|worksheets|chartsheets|tables|richData)/|^ppt/(presentation\d*|presProps|viewProps|tableStyles|changesInfos/.*|revisionInfo)\.xml$|^ppt/(slides|slideLayouts|slideMasters|notesSlides|notesMasters|handoutMasters)/";
 
     // Parts that are fetched by number, so one that is no longer mentioned is a leftover
-    const string Mentioned = "/(image|hyperlink|chart|chartEx|media|video|audio|oleObject|package|diagramData|diagramLayout|diagramQuickStyle|diagramColors|hdphoto)$";
+    const string Mentioned = "/(image|hyperlink|chart|chartEx|media|video|audio|oleObject|package|diagramData|diagramLayout|diagramQuickStyle|diagramColors|hdphoto|header|footer)$";
 
     // A slide or sheet that was taken off the main part's list, which some scripts do instead of deleting it
     const string Listed = "/(slide|worksheet|chartsheet)$";
@@ -301,6 +301,14 @@ class OfficeFile : ScrubFile
             foreach (Match address in Regex.Matches(fields, @"https?://[^\s""]+|mailto:[^\s""]+", RegexOptions.IgnoreCase)) AddSite(address.Value);
             if (root.Descendants().Any(e => e.Name.LocalName == "imagedata" && e.Attributes().Any(a => Regex.IsMatch(a.Name.LocalName, "^crop(left|right|top|bottom)$")))) AddWarning("An older-style picture is cropped, and still holds the part that was cropped off. In Word use Picture Format > Compress Pictures > Delete cropped areas.");
         }
+
+        // Word keeps the first-page and even-page headers and footers of a document after they are switched off
+        var sections = documents[main].Descendants(W + "sectPr").ToList();
+        int firstPages = sections.Count(section => section.Elements(W + "titlePg").Any(IsOn));
+        bool evenPages = documents.Where(part => part.Key.EndsWith("/settings.xml", StringComparison.OrdinalIgnoreCase)).SelectMany(part => part.Value.Descendants(W + "evenAndOddHeaders")).Any(IsOn);
+        Func<XElement, string, bool> isFor = (e, pages) => (e.Name == W + "headerReference" || e.Name == W + "footerReference") && (string)e.Attribute(W + "type") == pages;
+        if (RemoveAll(documents[main].Root, e => firstPages == 0 && isFor(e, "first") || !evenPages && isFor(e, "even")) > 0) AddFound("Headers and footers that are switched off");
+        if (firstPages > 0 && sections.Any(section => !section.Elements(W + "titlePg").Any(IsOn) && section.Elements().Any(e => isFor(e, "first")))) AddWarning("Part of the document has a first-page header or footer that is switched off. It was kept, because another part may use it. Turn on Different First Page in Word to check it.");
 
         // Word keeps footnotes in a list of their own. Drop the ones whose number went away with the removed text.
         foreach (string kind in new[] { "footnote", "endnote" })

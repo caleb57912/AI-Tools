@@ -260,6 +260,17 @@ static class Tests
         }, new Dictionary<string, byte[]> { { "media/photo.jpg", File.ReadAllBytes(Path.Combine(folder, "photo.jpg")) }, { "comments.xml", Encoding.ASCII.GetBytes("<x>SECRET comment</x>") } }));
         Check("Word: a photo in a folder at the top loses its details too " + result.Problem, result.Problem == "" && !result.Text.Contains(Secret) && result.Text.Contains("media/photo.jpg") && !result.Warnings.Contains("not one this tool knows"));
 
+        // Word: headers for the first page and even pages, which stay in the file after they are switched off
+        Func<string, byte[]> header = words => Encoding.ASCII.GetBytes("<w:hdr xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><w:p><w:r><w:t>" + words + "</w:t></w:r></w:p></w:hdr>");
+        Func<string, byte[]> headed = setting => EditZip(word, new Dictionary<string, Func<string, string>>
+        {
+            { "word/document.xml", text => { int at = text.IndexOf('>', text.LastIndexOf("<w:sectPr", StringComparison.Ordinal)) + 1; return text.Substring(0, at) + "<w:headerReference xmlns:r=\"" + Links + "\" w:type=\"first\" r:id=\"rId99\"/><w:footerReference xmlns:r=\"" + Links + "\" w:type=\"even\" r:id=\"rId98\"/><w:headerReference xmlns:r=\"" + Links + "\" w:type=\"default\" r:id=\"rId97\"/>" + setting + text.Substring(at); } },
+            { "word/_rels/document.xml.rels", relations(relation("rId99", "header", "header91.xml") + relation("rId98", "footer", "footer92.xml") + relation("rId97", "header", "header93.xml")) }
+        }, new Dictionary<string, byte[]> { { "word/header91.xml", header("SECRET first") }, { "word/footer92.xml", header("SECRET even") }, { "word/header93.xml", header("KEEP header") } });
+        result = Clean(".docx", headed(""));
+        Check("Word: headers and footers that are switched off are gone " + result.Problem, result.Problem == "" && !result.Text.Contains(Secret) && result.Text.Contains("KEEP header") && result.Found.Contains("switched off"));
+        Check("Word: a first-page header that is in use stays", Clean(".docx", headed("<w:titlePg/>")).Text.Contains("SECRET first"));
+
         // Word: a sideways photo with its right half cropped off, a cropped drawing, and a footnote of hidden text
         string crop = "<pic:blipFill xmlns:pic=\"http://schemas.openxmlformats.org/drawingml/2006/picture\">{0}<a:srcRect xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\" r=\"50000\"/></pic:blipFill>";
         string drawing = string.Format(Blip, "rId98").Replace("/>", "><a:extLst><a:ext uri=\"x\"><v:svgBlip xmlns:v=\"http://schemas.microsoft.com/office/drawing/2016/SVG/main\" r:embed=\"rId97\"/></a:ext></a:extLst></a:blip>");
