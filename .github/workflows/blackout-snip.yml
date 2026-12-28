@@ -1,0 +1,82 @@
+name: Blackout Snip
+
+# Builds the app and runs every automated check when its code changes, and publishes a download when a version tag is pushed
+on:
+  push:
+    branches: ['**']
+    tags: ['blackout-snip-v*']
+    paths:
+      - 'blackout-snip/source/**'
+      - 'blackout-snip/tests/**'
+      - '.github/workflows/blackout-snip.yml'
+
+permissions:
+  contents: read
+
+env:
+  EXE: blackout-snip/bin/BlackoutSnip.exe
+
+defaults:
+  run:
+    shell: pwsh
+
+jobs:
+  test:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build and run every check
+        run: |
+          ./blackout-snip/tests/run.ps1 -Pictures "$env:RUNNER_TEMP/pictures" | Tee-Object -Variable lines
+          $code = $LASTEXITCODE
+          $lines | Where-Object { $_ -match '^(PASS|FAIL): ' } | ForEach-Object { "::notice title=Result::$_" }
+          $lines | Where-Object { $_ -match '^FAIL  ' } | Select-Object -First 9 | ForEach-Object { "::error title=Check failed::$_" }
+          exit $code
+
+      # The guide's pictures come from here
+      - name: Keep pictures of the window
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: window-pictures
+          path: ${{ runner.temp }}/pictures/*.png
+          retention-days: 7
+
+      - name: Check that the app opens
+        run: |
+          $app = Start-Process $env:EXE -PassThru
+          for ($i = 0; $i -lt 30 -and -not $app.HasExited -and -not $app.MainWindowTitle; $i++) { Start-Sleep 1; $app.Refresh() }
+          if ($app.HasExited) { throw "The app closed on start with exit code $($app.ExitCode)." }
+          $title = $app.MainWindowTitle
+          Stop-Process $app
+          if ($title -notlike 'Blackout Snip*') { throw "The app window did not open. Title: '$title'" }
+          "Opened: $title"
+
+      - name: Publish the download
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $version = $env:GITHUB_REF_NAME -replace '^blackout-snip-v', ''
+          $built = (Get-Item $env:EXE).VersionInfo.FileVersion
+          if (-not "$built.".StartsWith("$version.")) { throw "Tag version $version does not match app version $built." }
+          $hash = (Get-FileHash $env:EXE -Algorithm SHA256).Hash.ToLower()
+          @(
+            'Remove hidden details from pictures, PDFs, Office files, audio and video before you share them, and black out what is private.'
+            ''
+            '**Download `BlackoutSnip.exe` and open it.** There is nothing to install, and it works offline.'
+            ''
+            'The app is not code-signed, so Windows may show a warning the first time.'
+            ''
+            "[How to use it](https://github.com/$env:GITHUB_REPOSITORY/tree/main/blackout-snip/how-to-use)"
+            ''
+            "SHA-256 of ``BlackoutSnip.exe``: ``$hash``"
+          ) | Set-Content notes.md
+          gh release create $env:GITHUB_REF_NAME $env:EXE --title "Blackout Snip $version" --notes-file notes.md --verify-tag
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }

@@ -1,0 +1,412 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Text;
+using System.Threading;
+
+// Audio and video. The sound and picture are copied as they are, and the tags around them are dropped or blanked.
+class MediaFile : ScrubFile
+{
+    // ===================== VARIABLES =====================
+    static readonly string[] VideoFolders = { "moov", "trak", "mdia", "minf", "stbl", "edts", "dinf", "mvex", "moof", "traf" };
+    static readonly string[] VideoTags = { "udta", "meta", "uuid", "free", "skip", "XMP_", "ID32" };
+    static readonly string[] VideoTopLevel = { "ftyp", "moov", "mdat", "wide", "moof", "mfra", "sidx", "styp", "pnot" };
+    static readonly string[] VideoTracks = { "vide", "soun", "tmcd", "text", "sbtl", "subt", "clcp" };
+
+    // Parts a player needs inside those folders. Anything else is blanked, such as the location some dashcams store.
+    static readonly string[] VideoParts = { "mvhd", "iods", "mvex", "tkhd", "tref", "tapt", "load", "clip", "matt", "imap", "mdhd", "hdlr", "elng", "vmhd", "smhd", "nmhd", "sthd", "hmhd", "gmhd", "dref", "stsd", "stts", "ctts", "cslg", "stss", "stps", "stsc", "stsz", "stz2", "stco", "co64", "sdtp", "sbgp", "sgpd", "subs", "saiz", "saio", "stdp", "padb", "stsh", "elst", "mehd", "trex", "leva", "mfhd", "tfhd", "tfdt", "trun", "pssh", "senc", "ctab" };
+
+    // A trim shorter than this is only the player lining up sound and picture
+    const double ShortestTrim = 1;
+    static readonly string[] WavParts = { "fmt ", "fact", "data" };
+    // =====================================================
+
+    enum Kind { Mp3, Wav, Flac, Mp4 }
+    struct Piece { public long Start, Length; }
+    struct Box { public string Name; public long Start, Body, End; }
+
+    static readonly Encoding Latin = Encoding.GetEncoding(28591);
+    Kind kind;
+    bool inFragments;
+    readonly string source;
+    readonly List<Piece> keep = new List<Piece>();
+
+    public static bool IsMedia(string start, string extension) =>
+        start.StartsWith("ID3") || start.StartsWith("fLaC") || start.StartsWith("RIFF") && start.Substring(8, 4) == "WAVE" ||
+        new[] { "ftyp", "moov", "mdat", "wide", "free" }.Contains(start.Substring(4, 4)) || extension == ".mp3" && start[0] == 0xFF && start[1] >= 0xE0;
+
+    public MediaFile(string path, string start)
+    {
+        source = path;
+        kind = start.StartsWith("fLaC") ? Kind.Flac : start.StartsWith("RIFF") ? Kind.Wav : start.StartsWith("ID3") || start[0] == 0xFF ? Kind.Mp3 : Kind.Mp4;
+        using (var file = File.OpenRead(path))
+        {
+            if (kind == Kind.Mp3) ReadMp3(file);
+            else if (kind == Kind.Wav) ReadWav(file);
+            else if (kind == Kind.Flac) ReadFlac(file, 0);
+            else CleanMp4(file, false);
+        }
+        AddWarning("Watch or listen to it first. This removes hidden details, not what you can see or hear.");
+    }
+
+    public override string CleanExtension => kind == Kind.Mp3 ? ".mp3" : kind == Kind.Wav ? ".wav" : kind == Kind.Flac ? ".flac" : Path.GetExtension(source).ToLowerInvariant();
+
+    protected override void Write(string path, Action<string> progress, CancellationToken cancel)
+    {
+        using (var input = File.OpenRead(source))
+        using (var output = new FileStream(path, FileMode.Create, FileAccess.ReadWrite))
+        {
+            var pieces = kind == Kind.Mp4 ? new List<Piece> { new Piece { Length = input.Length } } : keep;
+            long total = Math.Max(1, pieces.Sum(piece => piece.Length)), done = 0;
+            if (kind == Kind.Wav) WriteText(output, "RIFF\0\0\0\0WAVE");
+            if (kind == Kind.Flac) WriteText(output, "fLaC");
+            var buffer = new byte[1 << 20];
+            for (int i = 0; i < pieces.Count; i++)
+            {
+                long pieceStart = output.Position;
+                input.Position = pieces[i].Start;
+                for (long left = pieces[i].Length; left > 0;)
+                {
+                    cancel.ThrowIfCancellationRequested();
+                    int count = input.Read(buffer, 0, (int)Math.Min(left, buffer.Length));
+                    if (count == 0) throw new InvalidDataException("The file ended early.");
+                    output.Write(buffer, 0, count);
+                    left -= count;
+                    done += count;
+                    progress(Name + ": " + done * 100 / total + "%");
+                }
+
+                // Every FLAC section says whether it is the last one before the sound
+                if (kind == Kind.Flac && i < pieces.Count - 1) { output.Position = pieceStart; int type = output.ReadByte() & 0x7F; output.Position = pieceStart; output.WriteByte((byte)(i == pieces.Count - 2 ? type | 0x80 : type)); output.Position = output.Length; }
+                if (kind == Kind.Wav && output.Length % 2 == 1) output.WriteByte(0);
+            }
+            if (kind == Kind.Wav) { output.Position = 4; output.Write(BitConverter.GetBytes((uint)(output.Length - 8)), 0, 4); }
+            if (kind == Kind.Mp4) CleanMp4(output, true);
+        }
+    }
+
+    // Open the clean copy the same way as an original. There should be nothing left to find.
+    protected override string FindProblem(string path)
+    {
+        string start;
+        using (var file = File.OpenRead(path)) start = Latin.GetString(ReadBytes(file, 0, 16));
+        using (var again = new MediaFile(path, start))
+            return again.kind != kind ? "It could not be read back." : again.Found.Count > 0 ? "It still has: " + string.Join(", ", again.Found) + "." : null;
+    }
+
+    // ---------- MP3: tags sit before and after the sound ----------
+    void ReadMp3(Stream file)
+    {
+        long start = 0, end = file.Length;
+        while (end - start > 10)
+        {
+            var head = ReadBytes(file, start, 10);
+            if (Latin.GetString(head, 0, 3) != "ID3") break;
+            AddFound("Song tags (title, artist, album, cover picture, comments)");
+            start += 10 + (head[6] << 21 | head[7] << 14 | head[8] << 7 | head[9]) + ((head[5] & 0x10) != 0 ? 10 : 0);
+        }
+        if (end - start > 4 && Latin.GetString(ReadBytes(file, start, 4)) == "fLaC")
+        {
+            // Some programs put MP3 tags in front of a FLAC file
+            kind = Kind.Flac;
+            ReadFlac(file, start);
+            return;
+        }
+        end = TrimTags(file, start, end);
+        KeepSound(file, start, end);
+        if (keep.Count == 0) throw new InvalidDataException("No MP3 sound was found in this file.");
+        if (keep.Count > 1 || keep[0].Start != start || keep[0].Start + keep[0].Length != end) AddFound("Extra data before, between or after the sound");
+    }
+
+    // Tags at the end of a song. Returns where the song really ends.
+    long TrimTags(Stream file, long start, long end)
+    {
+        while (true)
+        {
+            if (end - start >= 128 && Latin.GetString(ReadBytes(file, end - 128, 3)) == "TAG") { end -= 128; AddFound("Older song tags"); continue; }
+            if (end - start >= 32)
+            {
+                var foot = ReadBytes(file, end - 32, 32);
+                if (Latin.GetString(foot, 0, 8) == "APETAGEX")
+                {
+                    end -= BitConverter.ToUInt32(foot, 12) + ((foot[23] & 0x80) != 0 ? 32 : 0);
+                    AddFound("APE tags");
+                    continue;
+                }
+            }
+            return Math.Max(start, end);
+        }
+    }
+
+    // MP3 sound is a chain of short frames. Follow it and keep only those, so nothing between or after them comes along.
+    void KeepSound(Stream file, long start, long end)
+    {
+        int kindOfSound = -1;
+        long position = start, soundEnd = -1;
+        while (position + 4 <= end)
+        {
+            var head = ReadBytes(file, position, 4);
+            int size = FrameSize(head), found = head[1] << 8 | head[2] & 0x0C;
+            bool good = size > 0 && position + size <= end && (kindOfSound < 0 || found == kindOfSound);
+
+            // When starting or finding the way back, the next frame has to fit too
+            if (good && position != soundEnd && position + size + 4 <= end)
+            {
+                var next = ReadBytes(file, position + size, 4);
+                good = FrameSize(next) > 0 && (next[1] << 8 | next[2] & 0x0C) == found;
+            }
+            if (!good) { position++; continue; }
+            kindOfSound = found;
+            if (position == soundEnd) keep[keep.Count - 1] = new Piece { Start = keep[keep.Count - 1].Start, Length = keep[keep.Count - 1].Length + size };
+            else keep.Add(new Piece { Start = position, Length = size });
+            position = soundEnd = position + size;
+        }
+    }
+
+    // Kilobits per second for each kind of MPEG sound, from the format's own table
+    static readonly int[][] BitRates =
+    {
+        new[] { 32, 64, 96, 128, 160, 192, 224, 256, 288, 320, 352, 384, 416, 448 }, new[] { 32, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 384 }, new[] { 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320 },
+        new[] { 32, 48, 56, 64, 80, 96, 112, 128, 144, 160, 176, 192, 224, 256 }, new[] { 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160 }, new[] { 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160 }
+    };
+
+    // Bytes in the frame that starts with these four, or 0 if they don't start one
+    static int FrameSize(byte[] head)
+    {
+        int version = head[1] >> 3 & 3, layer = 4 - (head[1] >> 1 & 3), rate = head[2] >> 4, speed = head[2] >> 2 & 3, extra = head[2] >> 1 & 1;
+        if (head[0] != 0xFF || head[1] < 0xE0 || version == 1 || layer == 4 || rate == 0 || rate == 15 || speed == 3) return 0;
+        int bits = BitRates[(version == 3 ? 0 : 3) + layer - 1][rate - 1] * 1000, samples = new[] { 44100, 48000, 32000 }[speed] / (version == 3 ? 1 : version == 2 ? 2 : 4);
+        return layer == 1 ? (12 * bits / samples + extra) * 4 : (layer == 3 && version != 3 ? 72 : 144) * bits / samples + extra;
+    }
+
+    // ---------- WAV: a list of named parts ----------
+    void ReadWav(Stream file)
+    {
+        for (long position = 12; position + 8 <= file.Length;)
+        {
+            var head = ReadBytes(file, position, 8);
+            string name = Latin.GetString(head, 0, 4);
+            long length = Math.Min(BitConverter.ToUInt32(head, 4), file.Length - position - 8);
+            if (WavParts.Contains(name)) keep.Add(new Piece { Start = position, Length = 8 + length });
+            else AddFound("Extra part \"" + Printable(name) + "\" (names, dates or notes)");
+            position += 8 + length + length % 2;
+            if (position < file.Length && position + 8 > file.Length) AddFound("Leftover data after the sound");
+        }
+        if (keep.Count < 2) throw new InvalidDataException("No sound was found in this file.");
+    }
+
+    // ---------- FLAC: sections before the sound ----------
+    void ReadFlac(Stream file, long start)
+    {
+        long position = start + 4;
+        for (bool last = false; !last;)
+        {
+            var head = ReadBytes(file, position, 4);
+            last = (head[0] & 0x80) != 0;
+            int type = head[0] & 0x7F, length = head[1] << 16 | head[2] << 8 | head[3];
+            if (type == 0 || type == 3) keep.Add(new Piece { Start = position, Length = 4 + length });
+            else AddFound(type == 4 ? "Song tags (title, artist, album)" : type == 6 ? "Cover picture" : "Extra data sections");
+            position += 4 + length;
+        }
+        keep.Add(new Piece { Start = position, Length = TrimTags(file, position, file.Length) - position });
+    }
+
+    // ---------- MP4 and MOV: nested boxes. Tags are blanked in place so the video data doesn't move. ----------
+    void CleanMp4(Stream file, bool apply)
+    {
+        var top = ReadBoxes(file, 0, file.Length);
+        if (!top.Any(box => box.Name == "moov")) throw new InvalidDataException("The video is incomplete or damaged.");
+        inFragments = top.Any(box => box.Name == "moof");
+        foreach (var box in top)
+            if (!VideoTopLevel.Contains(box.Name)) Blank(file, box, apply);
+            else if (box.Name == "moov" || box.Name == "moof")
+            {
+                if (!apply) FindTrims(file, box);
+                CleanFolder(file, box, apply);
+            }
+    }
+
+    void CleanFolder(Stream file, Box folder, bool apply)
+    {
+        foreach (var box in ReadBoxes(file, folder.Body, folder.End))
+        {
+            if (box.Name == "cmov") throw new InvalidDataException("This older kind of compressed video isn't supported.");
+            if (box.Name == "trak" && IsDataTrack(file, box))
+            {
+                BlankSamples(file, box, apply);
+                Blank(file, box, apply);
+            }
+            else if (VideoTags.Contains(box.Name)) Blank(file, box, apply);
+            else if (box.Name == "mvhd" || box.Name == "tkhd" || box.Name == "mdhd")
+            {
+                // Created and changed dates come right after the version number
+                int size = ReadBytes(file, box.Body, 1)[0] == 1 ? 16 : 8;
+                if (ReadBytes(file, box.Body + 4, size).Any(value => value != 0)) { AddFound("Dates it was recorded and changed"); Zero(file, box.Body + 4, size, apply); }
+            }
+            else if (box.Name == "hdlr")
+            {
+                // The name of the device's recording software follows the first 24 bytes
+                long size = box.End - box.Body - 24;
+                if (size > 0 && ReadBytes(file, box.Body + 24, (int)size).Any(value => value != 0)) { AddFound("Name of the recording software"); Zero(file, box.Body + 24, size, apply); }
+            }
+            else if (box.Name == "stsd") CleanFormats(file, box, apply);
+            else if (box.Name == "dref") CleanPaths(file, box, apply);
+            else if (VideoFolders.Contains(box.Name)) CleanFolder(file, box, apply);
+            else if (!VideoParts.Contains(box.Name)) Blank(file, box, apply);
+        }
+    }
+
+    // Each video format entry has room for a 32-byte name, which action cameras fill with their brand
+    void CleanFormats(Stream file, Box formats, bool apply)
+    {
+        foreach (var entry in ReadBoxes(file, formats.Body + 8, formats.End))
+        {
+            if (entry.End - entry.Start < 86 || Number(file, entry.Start + 48, 2) != 1 || Number(file, entry.Start + 36, 4) != 0x00480000) continue;
+            if (ReadBytes(file, entry.Start + 50, 32).All(value => value == 0)) continue;
+            AddFound("Name of the recording software");
+            Zero(file, entry.Start + 50, 32, apply);
+        }
+    }
+
+    // A track says which file it plays from. That can be a full path, even when the answer is "this one".
+    void CleanPaths(Stream file, Box paths, bool apply)
+    {
+        foreach (var entry in ReadBoxes(file, paths.Body + 8, paths.End))
+        {
+            long start = entry.Body + 4;
+            if (start >= entry.End || IsZero(file, start, entry.End)) continue;
+            if ((Number(file, entry.Body, 4) & 1) == 0) throw new InvalidDataException("This video plays from another file on your computer. Export it as one complete video, then open that here.");
+            AddFound("Folder path of the original recording");
+            Zero(file, start, entry.End - start, apply);
+        }
+    }
+
+    // Trimming on a phone can keep the whole recording and only tell the player to skip part of it
+    void FindTrims(Stream file, Box movie)
+    {
+        var header = Find(file, movie, "mvhd");
+        if (header.Name == null) return;
+        double movieSpeed = Number(file, header.Body + (Number(file, header.Body, 1) == 1 ? 20 : 12), 4), longest = 0;
+        foreach (var track in ReadBoxes(file, movie.Body, movie.End).Where(box => box.Name == "trak" && !IsDataTrack(file, box)))
+        {
+            Box media = Find(file, track, "mdia", "mdhd"), edits = Find(file, track, "edts", "elst");
+            if (media.Name == null || edits.Name == null) continue;
+            bool big = Number(file, media.Body, 1) == 1, bigEdits = Number(file, edits.Body, 1) == 1;
+            double speed = Number(file, media.Body + (big ? 20 : 12), 4), recorded = Number(file, media.Body + (big ? 24 : 16), big ? 8 : 4), played = 0;
+            int size = bigEdits ? 8 : 4;
+            long count = Number(file, edits.Body + 4, 4);
+            for (long i = 0; i < count; i++)
+            {
+                long at = edits.Body + 8 + i * (size * 2 + 4);
+                if (at + size * 2 + 4 > edits.End) throw new InvalidDataException("The video is damaged.");
+                bool pause = ReadBytes(file, at + size, size).All(value => value == 0xFF);
+                long rate = Number(file, at + size * 2, 4);
+                if (!pause) played += Number(file, at, size) * (rate == 0 ? 1 : rate / 65536.0);
+            }
+            if (speed > 0 && movieSpeed > 0 && played > 0) longest = Math.Max(longest, recorded / speed - played / movieSpeed);
+        }
+        if (longest >= ShortestTrim && longest < 1e6) AddWarning("About " + Math.Round(longest) + " seconds were trimmed off, but they are STILL IN THE FILE. Players only skip them. Export it as a new video from a video editor, then open that here.");
+    }
+
+    // Some phones and action cameras record location and motion as an extra invisible track
+    bool IsDataTrack(Stream file, Box track)
+    {
+        var handler = Find(file, track, "mdia", "hdlr");
+        return handler.Name != null && !VideoTracks.Contains(Latin.GetString(ReadBytes(file, handler.Body + 8, 4)));
+    }
+
+    // Blank what an invisible track recorded, which is stored among the video data
+    void BlankSamples(Stream file, Box track, bool apply)
+    {
+        AddFound("Invisible data track (can hold location and motion)");
+        if (inFragments) throw new InvalidDataException("This video has an invisible data track, stored in a way that can't be removed safely. Export it as a new video from a video editor, then open that here.");
+        if (!apply) return;
+        Box sizes = Find(file, track, "mdia", "minf", "stbl", "stsz"), groups = Find(file, track, "mdia", "minf", "stbl", "stsc");
+        Box near = Find(file, track, "mdia", "minf", "stbl", "stco"), far = Find(file, track, "mdia", "minf", "stbl", "co64"), chunks = near.Name != null ? near : far;
+        if (sizes.Name == null || groups.Name == null || chunks.Name == null) throw new InvalidDataException("An invisible data track could not be read, so it can't be removed safely.");
+        long fixedSize = Number(file, sizes.Body + 4, 4), chunkCount = Number(file, chunks.Body + 4, 4), groupCount = Number(file, groups.Body + 4, 4), sample = 0, group = 0;
+        long samples = Number(file, sizes.Body + 8, 4);
+        for (long chunk = 1; chunk <= chunkCount; chunk++)
+        {
+            while (group + 1 < groupCount && Number(file, groups.Body + 8 + (group + 1) * 12, 4) <= chunk) group++;
+            long perChunk = Number(file, groups.Body + 8 + group * 12 + 4, 4), length = 0;
+            for (long i = 0; i < perChunk && sample < samples; i++, sample++) length += fixedSize > 0 ? fixedSize : Number(file, sizes.Body + 12 + sample * 4, 4);
+            int width = near.Name != null ? 4 : 8;
+            Zero(file, Number(file, chunks.Body + 8 + (chunk - 1) * width, width), length, true);
+        }
+    }
+
+    // Turn a box into empty filler of the same size
+    void Blank(Stream file, Box box, bool apply)
+    {
+        bool filler = box.Name == "free" || box.Name == "skip";
+        if (filler && IsZero(file, box.Body, box.End)) return;
+        if (box.Name != "trak") AddFound(filler ? "Leftover data in unused space" : box.Name == "udta" || box.Name == "meta" ? "Tags (can include GPS location, phone model and title)" : "Extra data \"" + Printable(box.Name) + "\"");
+        if (!apply) return;
+        file.Position = box.Start + 4;
+        WriteText(file, "free");
+        Zero(file, box.Body, box.End - box.Body, true);
+    }
+
+    static List<Box> ReadBoxes(Stream file, long position, long end)
+    {
+        var boxes = new List<Box>();
+        while (position + 8 <= end)
+        {
+            long size = Number(file, position, 4), body = position + 8;
+            string name = Latin.GetString(ReadBytes(file, position + 4, 4));
+            if (size == 1) { size = Number(file, position + 8, 8); body += 8; }
+            if (size == 0) size = end - position;
+            if (size < body - position || position + size > end) throw new InvalidDataException("The video is incomplete or damaged.");
+            boxes.Add(new Box { Name = name, Start = position, Body = body, End = position + size });
+            position += size;
+        }
+
+        // Folders may end with four zero bytes. Anything longer is not part of the format.
+        if (end - position > 0 && ReadBytes(file, position, (int)(end - position)).Any(value => value != 0)) throw new InvalidDataException("The video has unexpected data at the end.");
+        return boxes;
+    }
+
+    static Box Find(Stream file, Box box, params string[] path)
+    {
+        foreach (string name in path)
+        {
+            box = ReadBoxes(file, box.Body, box.End).FirstOrDefault(child => child.Name == name);
+            if (box.Name == null) return box;
+        }
+        return box;
+    }
+
+    static long Number(Stream file, long position, int size) => ReadBytes(file, position, size).Aggregate(0L, (value, part) => value << 8 | part);
+
+    static byte[] ReadBytes(Stream file, long position, int count)
+    {
+        var bytes = new byte[count];
+        file.Position = position;
+        for (int done = 0; done < count;)
+        {
+            int got = file.Read(bytes, done, count - done);
+            if (got == 0) throw new InvalidDataException("The file is incomplete or damaged.");
+            done += got;
+        }
+        return bytes;
+    }
+
+    static bool IsZero(Stream file, long start, long end)
+    {
+        for (; start < end; start += 65536) if (ReadBytes(file, start, (int)Math.Min(65536, end - start)).Any(value => value != 0)) return false;
+        return true;
+    }
+
+    static void Zero(Stream file, long start, long length, bool apply)
+    {
+        if (!apply) return;
+        if (start < 0 || length < 0 || start + length > file.Length) throw new InvalidDataException("The video is damaged.");
+        file.Position = start;
+        for (var blank = new byte[65536]; length > 0; length -= blank.Length) file.Write(blank, 0, (int)Math.Min(blank.Length, length));
+    }
+
+    static void WriteText(Stream file, string text) => file.Write(Latin.GetBytes(text), 0, text.Length);
+    static string Printable(string name) => new string(name.Select(letter => letter > 31 && letter < 127 ? letter : '?').ToArray());
+}

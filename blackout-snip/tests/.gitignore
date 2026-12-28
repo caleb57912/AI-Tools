@@ -1,0 +1,2 @@
+# The root .gitignore leaves these out, but the made-up samples belong here
+!samples/*.xlsx
