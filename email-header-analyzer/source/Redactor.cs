@@ -35,9 +35,13 @@ class Redactor
             .Concat(headers.All.SelectMany(h => Regex.Matches(h.Start, @"smtp\.rcpttodomain=([A-Za-z0-9.-]+)", RegexOptions.IgnoreCase).Cast<Match>()).Select(m => m.Groups[1].Value.Trim('.')))
             .Where(d => d.Contains(".")).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
 
+        // To and Cc are written by the sender. These are written on delivery, so they show who really got the email.
+        var delivered = RecipientHeaders.Where(n => !Regex.IsMatch(n, "^(Resent-)?(To|Cc|Bcc)$|^Apparently-To$")).SelectMany(headers.Named).SelectMany(h => HeaderText.ReadAddresses(h.Raw)).Select(p => p.Address)
+            .Concat(check.Hops.Select(h => h.For)).ToList();
+
         // Scammers often put their own address in To and hide the real recipient, so keep the sender's address when someone else received it
         var sender = HeaderText.ReadAddresses(headers.First("From")?.Start).FirstOrDefault();
-        if (sender != null && domains.Any(d => !DomainList.SameOwner(d, sender.Domain)))
+        if (sender != null && !delivered.Contains(sender.Address, StringComparer.OrdinalIgnoreCase) && domains.Any(d => !DomainList.SameOwner(d, sender.Domain)))
         {
             addresses.RemoveAll(a => a.Equals(sender.Address, StringComparison.OrdinalIgnoreCase));
             people.RemoveAll(p => p.Address.Equals(sender.Address, StringComparison.OrdinalIgnoreCase));
@@ -52,6 +56,9 @@ class Redactor
 
         // Gmail's automatic forwarding writes the owner's address as sam+caf_=lee=example.com@gmail.com
         Hide(@"[^\s<>@]+\+caf_=[^\s<>@]*@[A-Za-z0-9.-]+", "[recipient]");
+
+        // Mailing lists write the recipient into the bounce address, as in list+sam=example.com@lists.example.org, even when no other header names them
+        Hide(@"[^\s<>@=+]+=[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+(?=@)", "[recipient]");
         foreach (var address in addresses.Distinct(StringComparer.OrdinalIgnoreCase).OrderByDescending(a => a.Length))
         {
             // Extra text after a plus sign still reaches the same person
@@ -66,7 +73,7 @@ class Redactor
 
         // Tenant names come after whole addresses, or the part before the @ would stay
         Hide(@"\b[A-Za-z0-9-]+\.(?:mail\.)?onmicrosoft\.com\b", "[tenant]");
-        foreach (var name in people.Select(p => p.Name).Where(n => n.Length > 2 && !n.Contains("@")).Distinct(StringComparer.OrdinalIgnoreCase).OrderByDescending(n => n.Length)) Hide(Edge(name), "[recipient name]");
+        foreach (var name in people.Select(p => p.Name).Where(n => n.Length > 2 && !n.Contains("@")).Distinct(StringComparer.OrdinalIgnoreCase).OrderByDescending(n => n.Length)) Hide(NamePattern(name), "[recipient name]");
 
         // Keep domains like outlook.com and gmail.com, which say nothing about one person and name the mail servers too
         foreach (var domain in domains.Where(d => !CheckSettings.SameProvider.Any(f => f.Contains(DomainList.GetOwner(d)))).OrderByDescending(d => d.Length))
@@ -78,6 +85,10 @@ class Redactor
 
     // Match only whole names, so hiding "Sam" leaves "same" alone
     static string Edge(string text) => @"(?<![A-Za-z0-9])" + Regex.Escape(text) + @"(?![A-Za-z0-9])";
+
+    // A name can match part of the sender's address, a server name or the report's own labels such as [INFO], which must stay
+    static string NamePattern(string name) => (Regex.IsMatch(name, "^(PASS|WARN|FAIL|INFO)$", RegexOptions.IgnoreCase) ? @"(?<!\[)" : "")
+        + @"(?<![A-Za-z0-9]\.)(?<!@[^\s<>]*)" + Edge(name) + @"(?!\.[A-Za-z0-9])(?![^\s<>]*@)";
 
     void Hide(string pattern, string label) => rules.Add(Tuple.Create(new Regex(pattern, RegexOptions.IgnoreCase), label));
 

@@ -36,9 +36,11 @@ class IpInfo
     public string City = "", Country = "", Owner = "", Network = "", Range = "", Registry = "", RegisteredIn = "", Since = "", ServerName = "", Abuse = "";
     public List<string> ListedOn = new List<string>();
     public int ListsChecked, ListsFailed;
-    public bool ListsAsked, ListsDone;
+    public bool ListsAsked, ListsDone, NameAsked;
     public readonly List<string> Failed = new List<string>();
 
+    // For the IP details. Elsewhere a server without a name is left out.
+    public string NameOrNone => ServerName == "" && NameAsked ? "none" : ServerName;
     public string Location => City == "" ? Country : City + ", " + Country;
 }
 
@@ -176,7 +178,7 @@ class IpLookup
     {
         var result = Get(data, "result");
         info.ServerName = string.Join(", ", (result is string one ? new[] { one } : (result as IEnumerable ?? new object[0]).OfType<string>()).Take(3).Select(HeaderText.Clean));
-        if (info.ServerName == "") info.ServerName = "none";
+        info.NameAsked = true;
     }
 
     static void ReadAbuse(IpInfo info, IDictionary<string, object> data) =>

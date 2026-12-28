@@ -219,6 +219,10 @@ X-Forefront-Antispam-Report: CIP:100.24.129.5;CTRY:US;SCL:-1;SFV:SKN;H:ipw.inkyp
         var fakeSet = "ARC-Seal: i=9; d=microsoft.com; cv=pass; b=a\nARC-Authentication-Results: i=9; mx.microsoft.com 1; dmarc=pass header.from=example.org; arc=pass\n";
         Is("Fake ARC results from a sender don't pass", SenderCheck.Run(Microsoft365 + "\n" + fakeSet).Verdict == Level.Fail && SenderCheck.Run(noArc + "\n" + fakeSet).Verdict != Level.Pass);
         Is("Two sets with the same number don't pass", SenderCheck.Run(Inky + "\n" + fakeSet.Replace("i=9", "i=1")).Verdict != Level.Pass);
+        var chain = threeSets.Replace("d=inkyphishfence.com", "d=example.net");
+        Is("A sealer hidden behind filler breaks the chain", SenderCheck.Run(chain.Replace("ARC-Seal: i=2;", "ARC-Seal: z=" + new string('a', 9000) + "; i=2;")).Verdict != Level.Pass);
+        Is("A missing set breaks the chain", SenderCheck.Run(Inky.Replace("i=2;", "i=3;")).Verdict != Level.Pass);
+        Is("A repeated set breaks the chain", SenderCheck.Run(threeSets.Replace(inkySeal, inkySeal + inkySeal)).Verdict != Level.Pass);
         Is("ARC results about another address don't pass", SenderCheck.Run(Inky.Replace("sam@example.org", "sam@example.net")).Verdict == Level.Fail);
 
         Console.WriteLine("Messy or wrong input");
@@ -255,6 +259,10 @@ X-Forefront-Antispam-Report: CIP:100.24.129.5;CTRY:US;SCL:-1;SFV:SKN;H:ipw.inkyp
         check.AddLookups(known);
         Is("A listed sender is a warning", check.Verdict == Level.Warn && Find(check, "Blocklists").Meaning.Contains("Example List"));
         Is("Shows where it was sent from and the countries", Find(check, "Sent from").Result == "Falkenstein, Germany" && Find(check, "Countries on the way").Result.StartsWith("Germany > United States"));
+        var nameless = new IpInfo { Ip = "198.51.100.9" };
+        new IpLookup((a, s) => a.Contains("reverse") ? Task.FromResult("{\"status\":\"ok\",\"data\":{\"result\":null}}") : Answer(a, s)).Look(nameless, false, () => { }, CancellationToken.None).Wait();
+        var unnamed = new System.Collections.Generic.Dictionary<string, IpInfo> { { nameless.Ip, nameless } };
+        Is("A server without a name isn't called \"none\"", nameless.NameOrNone == "none" && !check.DescribeSource(unnamed).Contains("none") && check.DescribeSource(unnamed).Contains("mail.example.org"));
         check.AddLookups(known);
         Is("Looking up twice doesn't repeat rows", check.Findings.Count(f => f.Check == "Sent from") == 1);
         var withIps = Report.Build(check, "Test", true, true, true, false, false, known);
@@ -294,6 +302,9 @@ X-Forefront-Antispam-Report: CIP:100.24.129.5;CTRY:US;SCL:-1;SFV:SKN;H:ipw.inkyp
         Is("Stops made up below a Microsoft mailbox are only claims", check.Hops.Single(h => h.IsOrigin).FromIp == "2a01:111:f403:c000::1" && check.Hops[0].Role.StartsWith("Claimed") && check.DescribeSource(new System.Collections.Generic.Dictionary<string, IpInfo>()).Contains("Don't block"));
         var colleague = Inky.Replace("from mail.example.org (198.51.100.9)", "from CH0PR01MB0001.prod.outlook.com (2603:10b6:408:1::5)");
         Is("A colleague's email names no outside source", SenderCheck.Run(colleague).Hops.All(h => !h.IsOrigin));
+        var inside = string.Join("\n", EmailHeaders.Parse(colleague).All.Where(h => !h.Start.Contains("inkyphishfence") && !h.Name.StartsWith("ARC-") && !h.Name.StartsWith("X-Forefront")).Select(h => h.Name + ": " + h.Raw));
+        check = SenderCheck.Run(inside);
+        Is("A colleague's email without Inky names no outside source either", check.Hops.Count > 0 && check.Hops.All(h => !h.IsOrigin) && Find(check, "Likely true source").Result == "Not shown");
         foreach (var line in new[] { "from [127.0.0.1] (unknown [198.51.100.94])", "from [127.0.0.1] (static.example.net. [198.51.100.94])", "from unknown (HELO [127.0.0.1]) (198.51.100.94)", "from [198.51.100.94] (port=5000 helo=[127.0.0.1])", "from static.example.net ([198.51.100.94] helo=[127.0.0.1])", "from [127.0.0.1] ([198.51.100.94])" })
         {
             var hop = SenderCheck.Run("Received: " + line + " by mx.example.com with ESMTPS id 1; Tue, 1 Dec 2026 15:00:14 +0000").Hops[0];
@@ -340,6 +351,14 @@ X-Forefront-Antispam-Report: CIP:100.24.129.5;CTRY:US;SCL:-1;SFV:SKN;H:ipw.inkyp
         var tenantUser = hide(stranger.Replace(" id 1;", " id 1 for <lee.hidden@contoso.mail.onmicrosoft.com>;") + "\nReturn-Path: <bounce+lee.hidden=contoso.mail.onmicrosoft.com@example.net>" + body);
         Is("Hides the name in a Microsoft 365 tenant address", !tenantUser.Contains("lee.hidden") && !tenantUser.Contains("contoso"));
         Is("Hides the owner of a forwarded Gmail address", !hide(stranger + "\nReturn-Path: <lee.hidden+caf_=sam=corp.example@gmail.com>" + body).Contains("lee.hidden"));
+        foreach (var place in new[] { "corp.example", "outlook.com" })
+            Is("Hides a recipient named only in a mailing list's bounce address at " + place, !hide((stranger + "\nReturn-Path: <list-bounces+lee.hidden=" + place + "@lists.example.org>" + body).Replace("To: sam@corp.example", "To: list@lists.example.org")).Contains("lee.hidden"));
+        var self = hide((stranger + "\nDelivered-To: lee.hidden@corp.example\nDelivered-To: other@example.org" + body).Replace("From: Bank <billing@example.com>", "From: Lee Hidden <lee.hidden@corp.example>").Replace("To: sam@corp.example", "To: lee.hidden@corp.example"));
+        Is("Hides a recipient whose own address was faked as the sender", !self.Contains("lee.hidden@"));
+        var common = hide((stranger + body).Replace("To: sam@corp.example", "To: Info <info@corp.example>"));
+        Is("A recipient called Info doesn't blank out the report's labels", common.Contains("[INFO]") && !common.Contains("[["));
+        var sameName = hide((stranger + body).Replace("billing@example.com", "sam@example.com").Replace("To: sam@corp.example", "To: Sam <sam@corp.example>\nX-Note: Sam").Replace("Subject: Hello", "Subject: Hello Sam"));
+        Is("A shared first name keeps the sender's address and still hides the name", sameName.Contains("sam@example.com") && sameName.Contains("Subject: Hello [recipient name]"));
         Is("Hides a recipient's address with extra text after a plus sign", !hide(stranger + "\nReturn-Path: <lee.hidden+news@example.net>\nDelivered-To: lee.hidden@example.net" + body).Contains("lee.hidden"));
         var icloud = "Received: from p00-icloudmta-1 by p00-mailgateway-2 with SMTP id 1; Tue, 1 Dec 2026 15:00:07 +0000\nAuthentication-Results: bimi.icloud.com; bimi=skipped\nAuthentication-Results: dmarc.icloud.com; dmarc=pass header.from=example.com\nX-DMARC-Policy: v=DMARC1; p=reject\nAuthentication-Results: dkim-verifier.icloud.com; dkim=pass header.d=example.com\nAuthentication-Results: spf.icloud.com; spf=pass smtp.mailfrom=example.com\nReceived: from mail.example.com (unknown [198.51.100.7]) by p00-icloudmta-1 (Postfix) with ESMTPS id 1; Tue, 1 Dec 2026 15:00:05 +0000" + body;
         check = SenderCheck.Run(icloud);

@@ -21,6 +21,9 @@ class ArcRecord
 {
     public List<ArcSet> Sets;
 
+    // The highest number whose set is missing, repeated or unreadable. Nothing older than it can be believed.
+    int gap;
+
     // Sets from before the recipient's mail provider received the email, newest first
     public List<ArcSet> Earlier = new List<ArcSet>();
 
@@ -35,7 +38,7 @@ class ArcRecord
         var sets = new List<ArcSet>();
         foreach (int number in results.Select(g => g.Key).Where(n => n > 0).OrderByDescending(n => n))
         {
-            // Two sets with one number, or a set without a seal, can't be trusted
+            // Two sets with one number, or a set without a seal, can't be read
             if (results[number].Count() != 1 || seals[number].Count() != 1) continue;
             var result = results[number].First();
             var seal = seals[number].First();
@@ -54,6 +57,10 @@ class ArcRecord
             var answer = newest.Results.FirstOrDefault(r => r.Method == "arc");
             record.Answer = answer != null ? answer.Result : ReadTag(seals[newest.Number].First(), "cv").ToLowerInvariant();
         }
+        // The set that can't be read may be the one a scammer added, so it must not be skipped quietly
+        var numbers = results.Concat(seals).Select(g => g.Key).ToList();
+        int highest = numbers.DefaultIfEmpty(0).Max();
+        record.gap = numbers.Contains(0) ? int.MaxValue : Enumerable.Range(1, highest).Where(n => results[n].Count() != 1 || seals[n].Count() != 1).DefaultIfEmpty(0).Max();
         record.Sets = sets;
         record.Earlier = sets.Where(s => !s.ByProvider).ToList();
         return record;
@@ -65,7 +72,7 @@ class ArcRecord
         bool known = Answer == "pass";
         foreach (var set in Sets)
         {
-            if (!set.ByProvider) known = known && isTrusted(set.Sealer);
+            if (!set.ByProvider) known = known && set.Number > gap && isTrusted(set.Sealer);
             set.Confirmed = set.ByProvider || known;
         }
     }

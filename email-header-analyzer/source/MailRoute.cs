@@ -147,7 +147,11 @@ static class MailRoute
         Hop source = null;
         if (filter != "") while (at >= 0 && SenderCheck.Provider(hops[at].By) != follow) at--;
         else if (IsMicrosoftRelay(entry.FromIp)) { source = entry; follow = "outlook.com"; }
-        else return entry;
+        else
+        {
+            // An email that never left Microsoft 365 has no outside server to name
+            return follow == "outlook.com" && !CameFromOutside(entry) ? null : entry;
+        }
         for (; at >= 0 && SenderCheck.Provider(hops[at].By) == follow; at--)
         {
             if (IsMicrosoftRelay(hops[at].FromIp)) source = hops[at];

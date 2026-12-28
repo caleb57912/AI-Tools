@@ -441,7 +441,7 @@ class MainForm : Form
                     : info == null ? grid.Rows.Add(Lines(ip, check.DescribeAddress(ip)), "Not looked up", wanted.Contains(ip) ? "Click " + LookupText + " to fill this in" : "Left out of lookups, because the sender could have made it up or the list is too long", "", "")
                     : grid.Rows.Add(Lines(ip, check.DescribeAddress(ip)), info.Location != "" ? info.Location : lookup != null && !info.Failed.Contains("location") ? "Looking up..." : "Unknown",
                         Lines(MailRoute.DescribeOwner(info).Concat(new[] { info.Failed.Count == 0 ? "" : "Could not get: " + string.Join(", ", info.Failed) }).ToArray()),
-                        Lines(info.ServerName == "" ? "" : "Name: " + info.ServerName, info.Abuse == "" ? "" : "Report abuse to: " + info.Abuse),
+                        Lines(info.NameOrNone == "" ? "" : "Name: " + info.NameOrNone, info.Abuse == "" ? "" : "Report abuse to: " + info.Abuse),
                         info.ListsAsked ? MailRoute.DescribeBlocklists(info) : "Checked only for the likely true source")];
                 if (ip == origin) MarkOrigin(row);
                 if (info?.ListedOn.Count > 0) SetColor(row.Cells[4], Theme.Warn);

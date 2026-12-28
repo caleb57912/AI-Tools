@@ -53,7 +53,7 @@ static class Report
                 {
                     if (info.Location != "") text.AppendLine("    Location: " + info.Location);
                     foreach (var line in MailRoute.DescribeOwner(info)) text.AppendLine("    " + line);
-                    if (info.ServerName != "") text.AppendLine("    Server name: " + info.ServerName);
+                    if (info.NameOrNone != "") text.AppendLine("    Server name: " + info.NameOrNone);
                     if (info.Abuse != "") text.AppendLine("    Report abuse to: " + info.Abuse);
                     if (info.ListsAsked) text.AppendLine("    Blocklists: " + MailRoute.DescribeBlocklists(info));
                     if (info.Failed.Count > 0) text.AppendLine("    Could not get: " + string.Join(", ", info.Failed));
