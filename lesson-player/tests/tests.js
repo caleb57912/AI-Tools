@@ -43,7 +43,9 @@ async function start(browser, group, address) {
     const walk = async (dir, prefix) => {
       for await (const [name, handle] of dir.entries()) {
         if (handle.kind === 'directory') { await walk(handle, prefix + name + '/'); continue; }
-        const url = await new Promise(async done => { const reader = new FileReader(); reader.onload = () => done(reader.result); reader.readAsDataURL(await handle.getFile()); });
+        if (name.endsWith('.crswap')) continue;   // The browser's temporary file while it saves
+        const file = await handle.getFile();
+        const url = await new Promise((done, failed) => { const reader = new FileReader(); reader.onload = () => done(reader.result); reader.onerror = () => failed(reader.error); reader.readAsDataURL(file); });
         found[prefix + name] = url.split(',')[1] || '';
       }
     };
@@ -140,7 +142,8 @@ async function lessonTests(t) {
   check('each video has its own comments', await t.comments() === 0 && await page.inputValue('#notes') === '');
 
   await page.reload();
-  await page.click('#reopen');
+  check('access to the folder is not saved', !(await page.evaluate(() => indexedDB.databases())).length && await page.isVisible('#choose'));
+  await page.click('#choose');
   await t.opened('Lesson 10.mp4');
   check('the last video opens again', true);
   await t.open('Lesson 2.mp4');
@@ -163,8 +166,19 @@ async function fileTests(t) {
   check('a video from elsewhere is copied in, and nothing is overwritten', (await t.files())['Intro (2).mp4'].equals(MP4) && (await t.files())['Intro.mp4'].equals(NO_LENGTH));
   await page.fill('#notes', 'On the copy');
   await t.open('Intro.mp4', 'outside');
-  await page.waitForFunction(() => !job && lesson && lesson.notes === 'On the copy' && !lesson.dirty);
+  await page.waitForFunction(() => !job && lesson && lesson.notes === 'On the copy' && !lesson.dirty && !writing);
   check('opening the original again goes back to its copy', !(await t.files())['Intro (3).mp4']);
+
+  // Typing while a long copy runs
+  await t.put('Long.mp4', MP4, 'outside');
+  await page.evaluate(() => { const real = copyFile; copyFile = async (...all) => { await new Promise(go => { window.finishCopy = go; }); copyFile = real; return real(...all); }; });
+  await t.open('Long.mp4', 'outside');
+  await page.waitForFunction(() => window.finishCopy);
+  await page.fill('#commentText', 'Typed during the copy');
+  await page.evaluate(() => window.finishCopy());
+  await page.waitForFunction(() => !job && document.getElementById('status').textContent.includes("isn't added"));
+  check('a comment typed during a copy is kept', await page.inputValue('#commentText') === 'Typed during the copy' && await page.evaluate(() => lesson.name) === 'Intro (2).mp4');
+  await page.fill('#commentText', '');
 
   const file = (name, text) => ({ name, mimeType: '', buffer: Buffer.from(text) });
   await page.setInputFiles('#filePick', [file('sheet.pdf', '%PDF-1.4')]);
@@ -238,7 +252,7 @@ async function problemTests(t) {
   check('changes made by another program are not overwritten', (await t.files())[file].includes('elsewhere'));
 
   await page.reload();
-  await page.click('#reopen');
+  await page.click('#choose');
   await t.opened('Live.webm');
   for (const [name, text] of [['damaged', '{bad'], ['newer', '{"format":2,"notes":"x"}']]) {
     await t.put(name + '.mp4', MP4);
@@ -255,18 +269,23 @@ async function problemTests(t) {
   await t.saved();
   check('an empty notes file can be used', (await t.files())['Empty.mp4.notes.json'].includes('Written'));
 
-  // The folder is gone the next time
+  // A folder that disappears while the browser's prompt is open
   await page.reload();
-  await page.waitForSelector('#reopen:not([hidden])');
-  await page.evaluate(async () => (await navigator.storage.getDirectory()).removeEntry('Lessons', { recursive: true }));
-  await page.click('#reopen');
+  await page.evaluate(() => {
+    window.showDirectoryPicker = async () => {
+      const root = await navigator.storage.getDirectory(), dir = await root.getDirectoryHandle('Gone', { create: true });
+      await root.removeEntry('Gone');
+      return dir;
+    };
+  });
+  await page.click('#choose');
   await page.waitForSelector('#status:not([hidden])');
   check('a missing folder is explained', (await t.text('status')).includes('moved') && await page.isVisible('#start'));
 
   // Opened by double-click, as people will
   const local = await t.context.newPage();
   await local.goto('file://' + PAGE.replace(/\\/g, '/').replace(/^(?!\/)/, '/'));
-  check('works when opened from disk', await local.isEnabled('#choose') && await local.evaluate(async () => { await handleStore('readwrite', s => s.put('v', 'k')); return await handleStore('readonly', s => s.get('k')) === 'v'; }));
+  check('works when opened from disk', await local.isEnabled('#choose') && await local.evaluate(() => { rememberVideo('v'); return lastVideo() === 'v'; }));
 }
 
 // ---------- Sharing ----------
@@ -344,6 +363,8 @@ async function shareTests(t) {
 }
 
 // ---------- Run ----------
+// A test that gets stuck counts as a failure
+setTimeout(() => { console.log('FAIL: the tests took more than 5 minutes'); process.exit(1); }, 300000).unref();
 (async () => {
   const server = http.createServer((request, response) => response.writeHead(200, { 'Content-Type': 'text/html' }).end(fs.readFileSync(PAGE))).listen(0, '127.0.0.1');
   await new Promise(ready => server.once('listening', ready));

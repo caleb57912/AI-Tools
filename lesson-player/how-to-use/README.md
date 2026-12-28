@@ -20,7 +20,7 @@ Click **Choose folder** and pick the folder your recordings are saved in. When t
 
 You can't pick all of Desktop, Documents or Downloads, because browsers block that. A folder inside one of them is fine.
 
-Next time, click the **Open again** button to go back to the same folder and video.
+Next time, click **Choose folder** again. The browser starts at the last folder you used, and your last video opens by itself. It asks every time so that no other web page can get into your folder.
 
 **Recording with OBS?** In **Settings → Output**, set the recording path to this folder and the format to MP4. New recordings are then already in the right place.
 

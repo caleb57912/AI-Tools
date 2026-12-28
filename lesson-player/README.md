@@ -37,7 +37,7 @@ You record a lesson, and then the useful extras end up everywhere: a correction 
 
 ## 🚀 How it works
 
-1. **Choose** the folder your recordings are in. You do this once.
+1. **Choose** the folder your recordings are in.
 2. **Open** a video and add your comments, notes, links and files.
 3. **Share** it with one button, and send the folder it makes.
 
@@ -54,7 +54,7 @@ People you share with only need a browser that can play the video.
 
 - **It works offline.** The page is set up so that it can't send your videos or notes anywhere.
 - **Your videos are never changed.** A video from outside your folder is copied in, and the original stays where it is.
-- **It only uses the folder you choose**, and the browser asks you first.
+- **It only uses the folder you choose**, and the browser asks you each time you open the page.
 - **Shared folders have no password.** Anyone who gets the folder can watch the video and read what you ticked, so check it before you send it.
 
 ## ❓ Questions
