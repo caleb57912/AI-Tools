@@ -292,6 +292,7 @@ X-Forefront-Antispam-Report: CIP:100.24.129.5;CTRY:US;SCL:-1;SFV:SKN;H:ipw.inkyp
         Is("Script signs are pointed out", Find(check, "Sent by a script").Result == "Nodemailer's _NmP boundary, [127.0.0.1] greeting" && Find(check, "Sent by a script").Level == Level.Warn);
         var unseen = string.Join("\n", EmailHeaders.Parse(Relayed).All.Where(h => !h.Start.Contains("i=1;")).Select(h => h.Name + ": " + h.Raw));
         Is("A first server nobody checked is a warning", SenderCheck.Run(unseen).Verdict == Level.Warn && Find(SenderCheck.Run(unseen), "First server").Result == "Never checked");
+        Is("Why names what caused the fail", SenderCheck.Run(unseen.Replace("From: Alex <", "From: \"ceo@bank.example\" <")).Why.StartsWith("Sender name"));
         var vouched = SenderCheck.Run(unseen + "\nAuthentication-Results: spf=pass (sender IP is 198.51.100.94) smtp.mailfrom=example.org; dmarc=pass header.from=example.org");
         Is("An unconfirmed pass for the first server doesn't count", vouched.Verdict == Level.Warn && Find(vouched, "First server").Result == "Not confirmed" && Find(vouched, "DMARC").Level == Level.Info);
         Is("A first server that passed is not a problem", Find(SenderCheck.Run(Relayed.Replace("spf=fail (sender ip is\r\n 198", "spf=fail (sender ip is\n 198").Replace("dmarc=fail (p=none", "dmarc=pass (p=none")), "First server") == null);
@@ -327,6 +328,14 @@ X-Forefront-Antispam-Report: CIP:100.24.129.5;CTRY:US;SCL:-1;SFV:SKN;H:ipw.inkyp
             check = SenderCheck.Run("Received: " + line + arrived + sureFake + invented + body);
             Is("A stranger using the provider's name doesn't pass: " + line, check.Verdict != Level.Pass && check.Hops.Single(h => h.IsOrigin).FromIp == "203.0.113.66");
         }
+        foreach (var name in new[] { "by", "with", "id", "via", "for", "from", "(", ")", "((", "by;", "(mx.corp.example" })
+            foreach (var rest in new[] { " (unknown [203.0.113.66])", " ([203.0.113.66])" })
+            {
+                check = SenderCheck.Run("Received: from " + name + rest + arrived + sureFake + invented + body);
+                Is("A server calling itself \"" + name + "\" is still a stranger:" + rest, check.Verdict != Level.Pass && check.Hops.Single(h => h.IsOrigin).FromIp == "203.0.113.66" && check.Hops.Last().By == "mx.corp.example");
+            }
+        foreach (var line in new[] { "from unknown (HELO (10.0.0.1)) (203.0.113.66)", "from unknown (HELO a(10.0.0.1)) (203.0.113.66)", "from unknown (HELO 10.0.0.1)(203.0.113.66)", "from host.example.net ([203.0.113.66] helo=a(10.0.0.1)", "from 203.0.113.66 (EHLO )[10.0.0.1];)" })
+            Is("A made-up address in a greeting isn't believed: " + line, SenderCheck.Run("Received: " + line + arrived + sureFake + invented + body).Verdict != Level.Pass);
         var stranger = "Received: from host.example.net (host.example.net [203.0.113.66])" + arrived;
         check = SenderCheck.Run(stranger + sureFake + body);
         Is("Fake results from a sender don't pass when the provider adds none", check.Verdict == Level.Warn && Find(check, "Who ran the checks").Meaning.Contains("below") && Find(check, "DMARC").Level == Level.Info);
@@ -339,6 +348,8 @@ X-Forefront-Antispam-Report: CIP:100.24.129.5;CTRY:US;SCL:-1;SFV:SKN;H:ipw.inkyp
         Is("A fake pass inside a quoted bounce address doesn't count", at("spf=pass smtp.mailfrom=\"a\\\";dmarc=pass header.from=example.com;b=\\\"\"@evil.example; dmarc=fail header.from=example.com") == Level.Fail);
         Is("A fake pass inside a comment doesn't count", at("spf=pass (sender a\\);dmarc=pass header.from=example.com;b=(\\)) smtp.mailfrom=evil.example; dmarc=none header.from=example.com") == Level.Warn);
         Is("Of two DMARC results the worst counts", at("spf=none; dmarc=pass header.from=example.com; dmarc=fail header.from=example.com") == Level.Fail && at("spf=none; dmarc=pass header.from=example.com; dmarc=none header.from=example.com") == Level.Warn);
+        foreach (var trick in new[] { ");dmarc=pass", ");dkim=pass header.d=example.com", ";dmarc=pass)smtp.mailfrom=<;", ")header.from=example.com;dmarc=pass<" })
+            Is("A quoted address in a comment can't add a pass: " + trick, at("spf=pass (domain of \"" + trick + "\"@evil.example names 203.0.113.66) smtp.mailfrom=\"" + trick + "\"@evil.example; dmarc=none header.from=example.com") == Level.Warn);
         Is("A quoted bounce address belongs to the domain after the quotes", at("spf=pass smtp.mailfrom=\"a@example.com\"@evil.example") == Level.Warn);
         Is("A bounce domain written inside a comment doesn't count", at("spf=pass (domain of \"(x) smtp.mailfrom=a@example.com \"@evil.example) smtp.mailfrom=evil.example") == Level.Warn);
         Is("The same results without tricks still pass", at("spf=pass (ok) smtp.mailfrom=\"a b\"@example.com") == Level.Pass);

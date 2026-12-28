@@ -369,6 +369,9 @@ class MainForm : Form
             lookup = null;
             stop.Dispose();
             if (!IsDisposed) { lookupButton.Text = LookupText; UpdateButtons(); }
+
+            // Draw once more, so nothing keeps saying it is still being looked up
+            if (!IsDisposed && check == current) ShowView();
         }
     }
 

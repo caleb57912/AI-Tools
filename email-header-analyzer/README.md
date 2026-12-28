@@ -45,7 +45,7 @@ The first download isn't published yet. Until then, you can [build the app yours
 
 ## 🔒 Is it safe?
 
-- **It works offline until you click Look up IPs.** That sends only the public IP addresses that mail servers recorded to [RIPEstat](https://stat.ripe.net/), a free service from the registry for Europe's IP addresses. Nothing else you paste is sent anywhere. The owner of an address may be able to tell that someone looked it up, but not who.
+- **It works offline until you click Look up IPs.** That sends only the public IP addresses that mail servers recorded to [RIPEstat](https://stat.ripe.net/), a free service from the registry for Europe's IP addresses. Nothing else you paste is sent anywhere. Like any website, RIPEstat also sees your own internet address. The owner of an address may be able to tell that someone looked it up, but not who.
 - **It keeps nothing.** Only a report you choose to save is written to your computer. Reports hide recipients, tenant IDs and message IDs unless you untick **Hide private details**. Names written in the subject can remain, so read a report before you share it.
 - **It opens nothing.** Links and attachments in the email are never touched.
 - **The code is public.** Anyone can [read it](source/), and [GitHub builds and tests it](../.github/workflows/email-header-analyzer.yml).

@@ -231,7 +231,27 @@ class SenderCheck
             var worst = results.Where(r => r.Method == method).OrderByDescending(r => r.Result == "fail").ThenBy(r => r.Result == "pass").FirstOrDefault();
             results.RemoveAll(r => r.Method == method && r != worst);
         }
+        if (!QuoteInComment(text)) return results;
+        results.RemoveAll(r => r.Method == "compauth");
+        foreach (var result in results.Where(r => r.Result == "pass")) result.Result = "unclear";
         return results;
+    }
+
+    // Some servers repeat the sender's address in a (comment). A quoted address there can hold brackets that end the comment early,
+    // so what follows may be the sender's own text and a pass can't be believed.
+    static bool QuoteInComment(string text)
+    {
+        bool quoted = false;
+        int depth = 0;
+        for (int i = 0; i < text.Length; i++)
+        {
+            char c = text[i];
+            if (c == '\\' && (quoted || depth > 0)) i++;
+            else if (c == '"' && depth > 0) return true;
+            else if (c == '"') quoted = !quoted;
+            else if (!quoted) depth = Math.Max(0, depth + (c == '(' ? 1 : c == ')' ? -1 : 0));
+        }
+        return false;
     }
 
     // Split at semicolons that are not inside quotes or (comments)
@@ -682,7 +702,7 @@ class SenderCheck
             NextStep = "Make sure " + fromDomain + " is the domain you expect. Scammers can pass these checks with a domain they own.";
         }
         var top = Findings.FirstOrDefault(f => f.Level == Verdict);
-        Why = story != "" && Verdict != Level.Pass ? story
+        Why = story != "" && Findings.Any(f => f.Check == "First server" && f.Level == Verdict) ? story
             : Verdict == Level.Pass && filter != "" ? "Passed when it first arrived. Any later fail came from " + filter + " passing it on, which is expected."
             : Verdict == Level.Pass ? "The checks tie this email to " + fromDomain + "."
             : top.Check + ": " + FirstSentence(top.Meaning);

@@ -32,6 +32,9 @@ class Hop
     // True when the sender signed in with a password, as mail apps do
     public bool SignedIn => Regex.IsMatch(Protocol, @"\b(UTF8|E)?SMTPS?A\b", RegexOptions.IgnoreCase);
 
+    // True when the line can't be read with certainty, so nothing older than it is believed
+    public bool Unclear;
+
     // The SPF, DKIM and DMARC results recorded at this stop. Unconfirmed ones could have been added by the sender.
     public List<AuthResult> Checks = new List<AuthResult>();
     public bool ChecksConfirmed;
@@ -59,7 +62,15 @@ static class MailRoute
         var parts = new Dictionary<string, string>();
         string key = null;
         int start = 0, depth = 0;
-        foreach (Match word in Regex.Matches(route, @"[()]|(?<![^\s)])(from|by|with|id|via|for)(?=\s)", RegexOptions.IgnoreCase))
+
+        // The word after "from" is a name the sending server picked, so "by" or a bracket there must not count as part of the layout
+        var opening = Regex.Match(route, @"^\s*from\s+\S+", RegexOptions.IgnoreCase);
+        if (opening.Success)
+        {
+            key = "from";
+            start = route.IndexOf("from", StringComparison.OrdinalIgnoreCase) + 4;
+        }
+        foreach (Match word in new Regex(@"[()]|(?<![^\s)])(from|by|with|id|via|for)(?=\s)", RegexOptions.IgnoreCase).Matches(route, opening.Length))
         {
             if (word.Value == "(") depth++;
             else if (word.Value == ")") depth = Math.Max(0, depth - 1);
@@ -81,7 +92,8 @@ static class MailRoute
         hop.For = part("for").Split(' ')[0].Trim('<', '>', ';');
 
         // Prefer the name the receiving server looked up over the name the sender claimed
-        var looked = Regex.Match(from, @"\((?:[^()\s]+@)?([A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*\.[A-Za-z][A-Za-z0-9-]*)\.?\s+\(?\[");
+        var afterName = Regex.Replace(from.Substring(from.Split(' ')[0].Length), Greeting, " ", RegexOptions.IgnoreCase);
+        var looked = Regex.Match(afterName, @"\((?:[^()\s]+@)?([A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*\.[A-Za-z][A-Za-z0-9-]*)\.?\s+\(?\[");
         hop.From = (looked.Success ? looked.Groups[1].Value : from.Split(' ')[0].Trim('[', ']')).ToLowerInvariant();
         var greeted = Regex.Match(from.Substring(from.Split(' ')[0].Length), Greeting, RegexOptions.IgnoreCase);
         hop.Claimed = (greeted.Success ? greeted.Groups[1].Value : from.Split(' ')[0]).Trim('[', ']').ToLowerInvariant();
@@ -102,11 +114,16 @@ static class MailRoute
         var first = from.Split(' ')[0];
         var rest = from.Substring(first.Length);
         var named = Regex.Match(rest, Greeting, RegexOptions.IgnoreCase);
-        var recorded = FindIp(Regex.Replace(rest, Greeting, " ", RegexOptions.IgnoreCase));
+        var addresses = FindIps(Regex.Replace(rest, Greeting, " ", RegexOptions.IgnoreCase));
+        var recorded = addresses.FirstOrDefault(IsPublic) ?? addresses.FirstOrDefault() ?? "";
         var claimed = FindIp(first);
         hop.FromIp = recorded != "" ? recorded : claimed;
         hop.ClaimedIp = recorded != "" && claimed != "" ? claimed : FindIp(named.Value.Replace('=', ' '));
         if (hop.FromIp == "") { hop.FromIp = hop.ClaimedIp; hop.ClaimedIp = ""; }
+
+        // Two different addresses, or an address in a line without a readable receiver, may be the sender's doing
+        // An internet address in front of a private one is the same: servers that write the address they saw first put the greeting after it
+        hop.Unclear = addresses.Count > 1 || (from != "" && hop.By == "") || (IsPublic(claimed) && recorded != "" && !IsPublic(recorded));
     }
 
     // True when the address is in one of the ranges, written like 192.0.2.0/24
@@ -127,6 +144,7 @@ static class MailRoute
     // True when the email came from another company's server. A name alone doesn't make a server Microsoft's, so its address must match too.
     static bool CameFromOutside(Hop hop)
     {
+        if (hop.Unclear) return true;
         if (!hop.FromInternet) return false;
         var provider = SenderCheck.Provider(hop.By);
         if (SenderCheck.Provider(hop.From) != provider) return true;
@@ -163,15 +181,18 @@ static class MailRoute
         return source;
     }
 
-    public static string FindIp(string text)
+    public static string FindIp(string text) => FindIps(text).FirstOrDefault() ?? "";
+
+    static List<string> FindIps(string text)
     {
+        var found = new List<string>();
         foreach (Match match in Regex.Matches(text, @"(?:IPv6:)?([0-9A-Fa-f:]*:[0-9A-Fa-f:.]+|[0-9]{1,3}(?:\.[0-9]{1,3}){3})(?![\w.-])", RegexOptions.IgnoreCase))
         {
             // Skip numbers that are part of a longer name such as 1.2.3.4.example.com
             if (match.Index > 0 && (char.IsLetterOrDigit(text[match.Index - 1]) || ".-".IndexOf(text[match.Index - 1]) >= 0)) continue;
-            if (IPAddress.TryParse(match.Groups[1].Value, out var ip)) return (ip.IsIPv4MappedToIPv6 ? ip.MapToIPv4() : ip).ToString();
+            if (IPAddress.TryParse(match.Groups[1].Value, out var ip)) found.Add((ip.IsIPv4MappedToIPv6 ? ip.MapToIPv4() : ip).ToString());
         }
-        return "";
+        return found.Distinct().ToList();
     }
 
     public static bool IsPublic(string text)
