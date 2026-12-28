@@ -375,10 +375,11 @@ class MainForm : Form
             stop.Dispose();
             if (!IsDisposed) { lookupButton.Text = LookupText; UpdateButtons(); }
 
-            // Draw once more, so nothing keeps saying it is still being looked up
-            if (!IsDisposed && check == current)
+            // Draw once more, so nothing keeps saying it is still being looked up.
+            // Another email may be on screen by now, and it can share addresses with the first one.
+            if (!IsDisposed && check != null)
             {
-                current.AddLookups(known);
+                check.AddLookups(known);
                 ShowVerdict();
                 ShowView();
             }

@@ -661,6 +661,11 @@ X-Forefront-Antispam-Report: CIP:100.24.129.5;CTRY:US;SCL:-1;SFV:SKN;H:ipw.inkyp
                 for (int i = 0; i < 400 && !again.IsCompleted; i++) { Application.DoEvents(); System.Threading.Thread.Sleep(20); }
                 Is(offline ? "A second lookup without internet keeps the blocklist warning" : "An unfinished blocklist answer doesn't replace a finished one", again.Status == TaskStatus.RanToCompletion && kept());
             }
+            var crossed = (Task)typeof(MainForm).GetMethod("LookUp", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).Invoke(form, new object[] { new IpLookup(async (a, s) => { if (!a.Contains("blocklists")) await Task.Delay(60000, s); return "{\"status\":\"ok\",\"data\":{\"pending_results\":true,\"blocklists\":{},\"data\":{}}}"; }) });
+            for (int i = 0; i < 20; i++) { Application.DoEvents(); System.Threading.Thread.Sleep(20); }
+            Paste(input, Inky + "\nX-Second: 1");
+            for (int i = 0; i < 100 && !crossed.IsCompleted; i++) { Application.DoEvents(); System.Threading.Thread.Sleep(20); }
+            Is("Pasting another email during a lookup keeps its blocklist warning", crossed.IsCompleted && verdict.Text.StartsWith("[WARN]"));
             looking = (Task)typeof(MainForm).GetMethod("LookUp", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).Invoke(form, new object[] { new IpLookup(Answer) });
             for (int i = 0; i < 200 && !looking.IsCompleted; i++) { Application.DoEvents(); System.Threading.Thread.Sleep(20); }
             Call(Part<Button>(form, "routeButton"), "OnClick", EventArgs.Empty);
