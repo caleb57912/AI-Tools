@@ -455,7 +455,7 @@ class ViewerPanel : Panel
     void ExactWindow()
     {
         var v = Active; if (v.Current == null || v.Current.Raw == null) return;
-        string t = Dialog.Input(FindForm(), "Window", "Width and level, separated by a space:", v.WindowWidth.ToString(v.WindowWidth < 0.1 ? "G3" : "0.##") + " " + v.Center.ToString(v.WindowWidth < 0.1 ? "G3" : "0.##")); if (t == null) return;
+        string t = Dialog.Input(FindForm(), "Window", "Width and level, separated by a space:", v.WindowWidth.ToString(v.WindowWidth < 0.1 ? "G7" : "0.##") + " " + v.Center.ToString(v.WindowWidth < 0.1 ? "G7" : "0.##")); if (t == null) return;
         var p = t.Split(new[] { ' ', '/', ';' }, StringSplitOptions.RemoveEmptyEntries); double w, c;
         if (p.Length == 2 && double.TryParse(p[0], out w) && double.TryParse(p[1], out c) && w > 0) { v.SetWindow(c, w); Follow(v); } else Dialog.Tell(FindForm(), "Window", "Type two numbers, such as 400 40.");
     }

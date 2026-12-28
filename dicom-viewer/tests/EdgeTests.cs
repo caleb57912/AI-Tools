@@ -97,6 +97,8 @@ static partial class Tests
         var small = One(Gray(w => w.T(0x00281052, "DS", "0").T(0x00281053, "DS", "0.000001"), Le(1234, 0, 1234, 0), 2, 2, 16, 16)); string point = Measure.ValueAt(small, 0, 0), zero = Measure.ValueAt(small, 1, 0), area = Measure.Describe(small, new Mark { Shape = Shape.Box, P = { new PointF(0, 0), new PointF(2, 2) } });
         Ok("Very small values aren't rounded to zero", point == (0.00123).ToString() && zero == "0", point + " and " + zero); Ok("Nor in an area", area.Contains("Mean " + (0.000617).ToString()), area); Ok("Larger values look as before", Measure.Describe(One(Gray(null, new byte[] { 0, 1, 1, 1 }, 2, 2)), new Mark { Shape = Shape.Box, P = { new PointF(0, 0), new PointF(2, 2) } }).StartsWith("Mean " + (0.75).ToString() + "   SD " + (0.43).ToString()));
 
+        Ok("A narrow window keeps the digits of its level", Measure.Window(1234, 0.05) == "1234" && Measure.Window(12.34, 0.05) == (12.34).ToString() && Measure.Window(0.00123, 0.002) == (0.00123).ToString() && Measure.Window(40, 400) == "40", Measure.Window(1234, 0.05) + " " + Measure.Window(12.34, 0.05));
+
         // X-rays: whether a size is true or measured at the detector
         Func<string, string, string, string> note = (spacing, detector, how) => One(Samples.Simple("1.2.85", "DX", 4, 4, 1, "MONOCHROME2", 8, 8, new byte[16], w => { w.T(0x00280030, "DS", spacing).T(0x00181164, "DS", detector); if (how != "") w.T(0x00280A02, "CS", how); })).SpacingNote;
         string same = note("0.2\\0.2", "0.2\\0.2", ""), other = note("0.15\\0.15", "0.2\\0.2", ""), geometry = note("0.15\\0.15", "0.2\\0.2", "GEOMETRY"), marker = note("0.2\\0.2", "0.2\\0.2", "FIDUCIAL");
