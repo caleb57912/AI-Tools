@@ -75,7 +75,11 @@ static class Measure
         return s;
     }
 
-    static string N(double v) { return Math.Abs(v) >= 100 || v == Math.Floor(v) ? v.ToString("0") : v.ToString("0.0#"); }
+    // Very small values, such as in diffusion maps, keep three digits instead of turning into 0.0
+    static string N(double v) { return Math.Abs(v) < 0.1 && Math.Abs(v) > 1e-9 ? v.ToString("G3") : Math.Abs(v) >= 100 || v == Math.Floor(v) ? v.ToString("0") : v.ToString("0.0#"); }
+
+    // Width or level of a brightness window. In a very narrow one the level needs all its digits, or it would name another brightness
+    public static string Window(double v, double width) { return v.ToString(width < 0.1 ? "G7" : width < 10 ? "0.##" : "0"); }
 
     public static string Describe(Frame f, Mark m)
     {

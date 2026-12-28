@@ -104,10 +104,10 @@ static class DicomText
         return sets[sets.Length - 1].GetString(plain.ToArray());
     }
 
-    // DOE^JANE^Q -> DOE, JANE Q
+    // DOE^JANE^Q -> DOE, JANE Q. The same name can follow in other scripts, after "=". The first one that is filled in is used.
     public static string Name(string raw)
     {
-        var parts = raw.Split('=')[0].Split('^').Select(p => p.Trim()).ToArray();
+        var parts = (raw.Split('=').FirstOrDefault(s => s.Trim('^', ' ') != "") ?? "").Split('^').Select(p => p.Trim()).ToArray();
         string rest = string.Join(" ", parts.Skip(1).Where(p => p != "").ToArray());
         return rest == "" ? parts[0] : parts[0] == "" ? rest : parts[0] + ", " + rest;
     }
@@ -175,7 +175,8 @@ class DicomFile
             bytes = plain.ToArray(); at = 0;
         }
         var reader = new Reader(bytes, at, bytes.Length, file.Syntax != ImplicitLittle, file.Syntax == ExplicitBig);
-        while (reader.More && !(details && reader.AtPixels)) reader.Element(file.Data, 0);
+        // Some systems fill a file up with zeros. After the image that is harmless; anywhere else it is damage
+        while (reader.More && !(details && reader.AtPixels) && !(reader.AtFilling && file.Data.Has(0x7FE00010))) reader.Element(file.Data, 0);
         if (details && reader.More) { file.PixelEnd = file.Syntax == Deflated ? 1 : reader.PixelEnd(); if (file.PixelEnd > 0) file.Data.Elements[0x7FE00010] = new Element { Tag = 0x7FE00010, VR = "OW", Data = new byte[1] }; }
         return file;
     }
@@ -191,6 +192,7 @@ class DicomFile
         static DicomException Cut() { return new DicomException("This DICOM file is cut short or damaged."); }
         public int PeekGroup() { return U16(At); }
         public bool AtPixels { get { return TagAt(At) == 0x7FE00010; } }
+        public bool AtFilling { get { return TagAt(At) == 0; } }
         public long PixelEnd()
         {
             bool longForm = explicitVr && At + 12 <= end; if (explicitVr && !longForm) throw Cut();
@@ -222,13 +224,13 @@ class DicomFile
                 {
                     // Unknown sequences are always stored in the simplest format
                     var r = vr == "UN" && explicitVr ? new Reader(b, At, end, false, false) : this;
-                    e.VR = "SQ"; e.Items = r.ReadItems(-1, depth + 1); At = r.At;
+                    e.VR = "SQ"; e.Items = r.ReadItems(-1, depth + 1, into.Charset); At = r.At;
                 }
             }
             else
             {
                 if (size > (uint)(end - At)) throw Cut();
-                if (vr == "SQ") e.Items = ReadItems(At + (int)size, depth + 1);
+                if (vr == "SQ") e.Items = ReadItems(At + (int)size, depth + 1, into.Charset);
                 else
                 {
                     e.Data = new byte[size];
@@ -247,7 +249,8 @@ class DicomFile
             if (size > 1) for (int i = 0; i + size <= d.Length; i += size) Array.Reverse(d, i, size);
         }
 
-        List<Dataset> ReadItems(int stop, int depth)
+        // Items use the alphabet of the data around them, unless they name their own
+        List<Dataset> ReadItems(int stop, int depth, Encoding[] charset)
         {
             var items = new List<Dataset>();
             while (stop < 0 || At < stop)
@@ -256,8 +259,7 @@ class DicomFile
                 At += 8;
                 if (tag == 0xFFFEE0DD) break;
                 if (tag != 0xFFFEE000) throw Cut();
-                var item = new Dataset();
-                if (items.Count > 0) item.Charset = items[0].Charset;
+                var item = new Dataset { Charset = charset };
                 if (size == 0xFFFFFFFF)
                 {
                     while (TagAt(At) != 0xFFFEE00D) Element(item, depth);

@@ -78,7 +78,7 @@ class ViewerPanel : Panel
         var windows = Menu("Presets", "Brightness and contrast presets");
         for (int i = 0; i < Presets.Length; i++) { int n = i; Sub(windows, Presets[i][0] + "   (W " + Presets[i][2] + "  L " + Presets[i][1] + ")", (i + 1).ToString(), () => Preset(n)); }
         windows.DropDownItems.Add(new ToolStripSeparator());
-        Sub(windows, "From the file", "0", () => { var f = Active.Current; if (f != null && f.Raw != null) { double c, w; f.DefaultWindow(out c, out w); Active.SetWindow(c, w); Active.UseVoiLut = f.VoiLut != null; Active.Redraw(); Follow(Active); } });
+        Sub(windows, "From the file", "0", () => FromFile(Active, true));
         Sub(windows, "Automatic", "", () => { var f = Active.Current; if (f != null && f.Raw != null) { double c, w; f.AutoWindow(out c, out w); Active.SetWindow(c, w); Follow(Active); } });
         Sub(windows, "Type exact values...", "", ExactWindow); Sub(windows, "Invert", "I", Invert);
         windows.DropDownItems.Add(new ToolStripSeparator()); foreach (var top in new[] { 5, 10 }) { int n = top; Sub(windows, "PET, SUV 0 to " + n, "", () => PetPreset(n)); }
@@ -278,6 +278,8 @@ class ViewerPanel : Panel
             progress(Interlocked.Increment(ref done), items.Count);
         });
         if (frames.Count == 0) throw new DicomException(errors.FirstOrDefault() ?? "There are no images in this series.");
+        // Files finish loading in any order. Images without a number stay in the order they were opened
+        var order = items.Select((i, n) => new { i, n }).ToDictionary(x => x.i, x => x.n); frames = frames.OrderBy(f => order[f.Source]).ToList();
         var stack = new SeriesStack(frames) { SeriesUid = card.Uid, StudyUid = items[0].StudyUid, Info = items[0], Title = items[0].SeriesText }; if (rate > 0) stack.Rate = rate;
         if (errors.Count > 0) stack.Note = "WARNING: " + errors.Count + " of " + items.Count + " files in this series could not be shown";
         return stack;
@@ -434,6 +436,13 @@ class ViewerPanel : Panel
         v.SetWindow((double)Presets[n][1], (double)Presets[n][2]); Follow(v);
     }
 
+    // The brightness that the file asks for. When it has both a window and a brightness table, the key gives the window, as when the file opens, and the menu gives the table
+    void FromFile(Viewport v, bool table)
+    {
+        var f = v.Current; if (f == null || f.Raw == null) return; double c, w; f.DefaultWindow(out c, out w);
+        v.SetWindow(c, w); v.UseVoiLut = f.VoiLut != null && (table || f.Centers.Length == 0); Follow(v);
+    }
+
     void PetPreset(int top)
     {
         var v = Active; if (v.Current == null) return;
@@ -446,7 +455,7 @@ class ViewerPanel : Panel
     void ExactWindow()
     {
         var v = Active; if (v.Current == null || v.Current.Raw == null) return;
-        string t = Dialog.Input(FindForm(), "Window", "Width and level, separated by a space:", v.WindowWidth.ToString("0.##") + " " + v.Center.ToString("0.##")); if (t == null) return;
+        string t = Dialog.Input(FindForm(), "Window", "Width and level, separated by a space:", v.WindowWidth.ToString(v.WindowWidth < 0.1 ? "G7" : "0.##") + " " + v.Center.ToString(v.WindowWidth < 0.1 ? "G7" : "0.##")); if (t == null) return;
         var p = t.Split(new[] { ' ', '/', ';' }, StringSplitOptions.RemoveEmptyEntries); double w, c;
         if (p.Length == 2 && double.TryParse(p[0], out w) && double.TryParse(p[1], out c) && w > 0) { v.SetWindow(c, w); Follow(v); } else Dialog.Tell(FindForm(), "Window", "Type two numbers, such as 400 40.");
     }
@@ -530,7 +539,7 @@ class ViewerPanel : Panel
             case Keys.OemPeriod: v.Rotate(1); return true; case Keys.Oemcomma: v.Rotate(-1); return true;
             case Keys.H: showText = !showText; Apply(); return true; case Keys.K: ToggleKey(); return true; case Keys.J: NextKey(); return true;
             case Keys.Delete: v.DeletePicked(); return true; case Keys.Escape: v.CancelDrawing(); return true; case Keys.Back: main.ShowList(); return true;
-            case Keys.D0: case Keys.NumPad0: var f = v.Current; if (f != null && f.Raw != null) { double c, w; f.DefaultWindow(out c, out w); v.SetWindow(c, w); Follow(v); } return true;
+            case Keys.D0: case Keys.NumPad0: FromFile(v, false); return true;
         }
         if (k >= Keys.D1 && k <= Keys.D9) { Preset(k - Keys.D1); return true; }
         if (k >= Keys.NumPad1 && k <= Keys.NumPad9) { Preset(k - Keys.NumPad1); return true; }
