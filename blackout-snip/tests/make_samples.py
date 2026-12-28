@@ -60,7 +60,7 @@ def pictures():
 def wide_profile():
     number = lambda value: struct.pack(">i", round(value * 65536))
     xyz = lambda *values: b"XYZ \0\0\0\0" + b"".join(map(number, values))
-    curve = b"para\0\0\0\0" + struct.pack(">HH", 3, 0) + b"".join(map(number, (2.4, 1 / 1.055, 0.055 / 1.055, 1 / 12.92, 0.04045)))
+    curve = b"curv\0\0\0\0" + struct.pack(">IH", 1, round(2.2 * 256)) + bytes(2)
     name = b"desc\0\0\0\0" + struct.pack(">I", 5) + b"Wide\0" + bytes(78)
     tags = {b"desc": name + bytes(-len(name) % 4), b"cprt": b"text\0\0\0\0none", b"wtpt": xyz(0.9642, 1, 0.8249), b"rXYZ": xyz(0.51512, 0.2412, -0.00105), b"gXYZ": xyz(0.29198, 0.69225, 0.04189), b"bXYZ": xyz(0.1571, 0.06657, 0.78407), b"rTRC": curve, b"gTRC": curve, b"bTRC": curve}
     table, data, start = struct.pack(">I", len(tags)), b"", 132 + 12 * len(tags)
