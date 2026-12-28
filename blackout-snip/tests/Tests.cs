@@ -252,6 +252,14 @@ static class Tests
         Check("Word: instructions behind blacked-out fields, packed copies and details in an unusual place are gone " + result.Problem, result.Problem == "" && !result.Text.Contains(Secret) && !result.Text.Contains("psmdcp"));
         Check("Word: other fields are kept, and an email address in one is pointed out", new[] { "keep@example.com", "KEEP mail", " PAGE ", "KEEPshape" }.All(result.Text.Contains) && result.Warnings.Contains("an email address"));
 
+        // Word: a photo and comments in folders at the top, where some other programs put them
+        result = Clean(".docx", EditZip(word, new Dictionary<string, Func<string, string>>
+        {
+            { "word/document.xml", body("<w:p><w:r><w:drawing>" + string.Format(Blip, "rId99") + "</w:drawing></w:r></w:p>") },
+            { "word/_rels/document.xml.rels", relations(relation("rId99", "image", "../media/photo.jpg") + relation("rId98", "comments", "../comments.xml")) }
+        }, new Dictionary<string, byte[]> { { "media/photo.jpg", File.ReadAllBytes(Path.Combine(folder, "photo.jpg")) }, { "comments.xml", Encoding.ASCII.GetBytes("<x>SECRET comment</x>") } }));
+        Check("Word: a photo in a folder at the top loses its details too " + result.Problem, result.Problem == "" && !result.Text.Contains(Secret) && result.Text.Contains("media/photo.jpg") && !result.Warnings.Contains("not one this tool knows"));
+
         // Word: a sideways photo with its right half cropped off, a cropped drawing, and a footnote of hidden text
         string crop = "<pic:blipFill xmlns:pic=\"http://schemas.openxmlformats.org/drawingml/2006/picture\">{0}<a:srcRect xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\" r=\"50000\"/></pic:blipFill>";
         string drawing = string.Format(Blip, "rId98").Replace("/>", "><a:extLst><a:ext uri=\"x\"><v:svgBlip xmlns:v=\"http://schemas.microsoft.com/office/drawing/2016/SVG/main\" r:embed=\"rId97\"/></a:ext></a:extLst></a:blip>");
@@ -356,6 +364,15 @@ static class Tests
         Check("PowerPoint: text under black is gone, light text on black is kept " + result.Problem, result.Problem == "" && !result.Text.Contains(Secret) && result.Text.Contains("KEEP white") && result.Text.Contains("KEEP grey") && result.Text.Contains("KEEP cell") && result.Text.Contains("KEEP heading"));
         Check("PowerPoint: the pointer to a removed comment is gone", result.Problem == "" && !PartText(result.Data, "ppt/slides/slide1.xml").Contains("commentRel"));
         Check("PowerPoint: something outside the slide is pointed out", result.Warnings.Contains("outside the slide"));
+        // PowerPoint: a slide that a script took off the list without deleting it
+        result = Clean(".pptx", EditZip(slides, new Dictionary<string, Func<string, string>>
+        {
+            { "ppt/_rels/presentation.xml.rels", relations(relation("rId99", "slide", "slides/slide99.xml")) },
+            { "[Content_Types].xml", text => Before(text, "</Types>", "<Override PartName=\"/ppt/slides/slide99.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.presentationml.slide+xml\"/>") }
+        }, new Dictionary<string, byte[]> { { "ppt/slides/slide99.xml", Encoding.ASCII.GetBytes("<p:sld xmlns:p=\"http://schemas.openxmlformats.org/presentationml/2006/main\"><p:cSld name=\"SECRET slide\"/></p:sld>") } }));
+        Check("PowerPoint: a slide that is no longer listed is gone, and the others stay " + result.Problem, result.Problem == "" && !result.Text.Contains(Secret) && !result.Text.Contains("slide99") && result.Text.Contains("ppt/slides/slide1.xml") && result.Found.Contains("Deleted slides"));
+        Check("PowerPoint: ordinary files have none", !Clean(".pptx", slides).Found.Contains("Deleted slides") && !Clean(".xlsx", excel).Found.Contains("Deleted slides"));
+
         // PowerPoint: add-ins on the slide, a picture moved sideways inside its crop, and an equation in the speaker notes
         string addIn = "<p:graphicFrame><a:graphic><a:graphicData><we:webextensionref xmlns:we=\"http://schemas.microsoft.com/office/webextensions/webextension/2010/11\" xmlns:r=\"" + Links + "\" r:id=\"rId96\"/></a:graphicData></a:graphic></p:graphicFrame>";
         result = Clean(".pptx", EditZip(slides, new Dictionary<string, Func<string, string>>

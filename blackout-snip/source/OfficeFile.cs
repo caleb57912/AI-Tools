@@ -29,11 +29,14 @@ class OfficeFile : ScrubFile
     };
 
     // Parts that are known to be ordinary content. Any other part gets a warning instead of being trusted.
-    const string Known = @"^\[Content_Types\]\.xml$|\.rels$|^word/(document\d*|styles|stylesWithEffects|settings|webSettings|fontTable|numbering|footnotes|endnotes|header\d*|footer\d*)\.xml$|/theme/|/media/|/fonts/|/charts/|/diagrams/|/drawings/|/ink/" +
+    const string Known = @"^\[Content_Types\]\.xml$|\.rels$|^word/(document\d*|styles|stylesWithEffects|settings|webSettings|fontTable|numbering|footnotes|endnotes|header\d*|footer\d*)\.xml$|(^|/)(theme|media|fonts|charts|diagrams|drawings|ink)/" +
         @"|^xl/(workbook\d*|styles|sharedStrings|metadata)\.xml$|^xl/(ctrlProps|worksheets|chartsheets|tables|richData)/|^ppt/(presentation\d*|presProps|viewProps|tableStyles|changesInfos/.*|revisionInfo)\.xml$|^ppt/(slides|slideLayouts|slideMasters|notesSlides|notesMasters|handoutMasters)/";
 
     // Parts that are fetched by number, so one that is no longer mentioned is a leftover
     const string Mentioned = "/(image|hyperlink|chart|chartEx|media|video|audio|oleObject|package|diagramData|diagramLayout|diagramQuickStyle|diagramColors|hdphoto)$";
+
+    // A slide or sheet that was taken off the main part's list, which some scripts do instead of deleting it
+    const string Listed = "/(slide|worksheet|chartsheet)$";
 
     // The kind each main part is given, because a file with macros or a template needs the plain kind once it is saved as .docx, .xlsx or .pptx
     static readonly Dictionary<string, string> PlainKinds = new Dictionary<string, string>
@@ -126,6 +129,9 @@ class OfficeFile : ScrubFile
 
     static XmlReaderSettings Safely() => new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null, CloseInput = false };
 
+    // Office keeps its folders inside "word", "xl" or "ppt". Other programs can put them at the top.
+    static bool IsIn(string name, string folder) => ("/" + name).IndexOf("/" + folder + "/", StringComparison.OrdinalIgnoreCase) >= 0;
+
     static bool IsXml(string name) => name.EndsWith(".xml", StringComparison.OrdinalIgnoreCase) || name.EndsWith(".rels", StringComparison.OrdinalIgnoreCase) || name.EndsWith(".vml", StringComparison.OrdinalIgnoreCase);
 
     void Clean()
@@ -133,7 +139,7 @@ class OfficeFile : ScrubFile
         // Drop whole parts first
         foreach (string name in parts.Keys.ToList())
         {
-            var match = name.StartsWith("_xmlsignatures/") ? new KeyValuePair<string, string>("", null) : Dropped.FirstOrDefault(rule => Regex.IsMatch(name, rule.Key, RegexOptions.IgnoreCase));
+            var match = name.StartsWith("_xmlsignatures/") ? new KeyValuePair<string, string>("", null) : Dropped.FirstOrDefault(rule => Regex.IsMatch(name, rule.Key, RegexOptions.IgnoreCase) || Regex.IsMatch("/" + name, rule.Key, RegexOptions.IgnoreCase));
             if (match.Key == null) continue;
             if (match.Value != null) AddFound(match.Value);
             RemovePart(name);
@@ -170,14 +176,14 @@ class OfficeFile : ScrubFile
             }
 
         // Lines and bars hidden with the chart filter button keep their numbers
-        foreach (var hidden in documents.Where(part => part.Key.Contains("/charts/")).SelectMany(part => part.Value.Descendants()).Where(e => Regex.IsMatch(e.Name.LocalName, "^filtered.*Series$")).ToList())
+        foreach (var hidden in documents.Where(part => IsIn(part.Key, "charts")).SelectMany(part => part.Value.Descendants()).Where(e => Regex.IsMatch(e.Name.LocalName, "^filtered.*Series$")).ToList())
         {
             RemoveWithBox(hidden);
             AddFound("Chart data that was filtered out");
         }
 
         // Charts carry a full copy of their spreadsheet. The chart still shows without it.
-        foreach (string chart in documents.Keys.Where(name => name.Contains("/charts/")).ToList())
+        foreach (string chart in documents.Keys.Where(name => IsIn(name, "charts")).ToList())
             foreach (var link in documents[chart].Descendants().Where(e => e.Name.LocalName == "externalData").ToList())
             {
                 string target = Target(chart, (string)link.Attribute(R + "id"));
@@ -193,12 +199,12 @@ class OfficeFile : ScrubFile
         CropPictures();
         CleanDrawings();
         DropUnused();
-        foreach (string name in parts.Keys.Where(name => name.Contains("/media/")).ToList()) CleanMedia(name);
+        foreach (string name in parts.Keys.Where(name => IsIn(name, "media")).ToList()) CleanMedia(name);
         CleanLinks();
 
         // Be honest about anything this doesn't know how to check
         foreach (string name in parts.Keys)
-            if (Regex.IsMatch(name, "/embeddings/", RegexOptions.IgnoreCase)) AddWarning("Another file is embedded inside (" + Path.GetFileName(name) + "). It was not cleaned. Delete it in Office if you don't need it.");
+            if (IsIn(name, "embeddings")) AddWarning("Another file is embedded inside (" + Path.GetFileName(name) + "). It was not cleaned. Delete it in Office if you don't need it.");
             else if (!Regex.IsMatch(name, Known, RegexOptions.IgnoreCase)) AddWarning("Part \"" + name + "\" is not one this tool knows, so it was kept as it is.");
         AddWarning("Read it through before sharing. Text you can still see is kept, and so is anything covered by a shape or picture. To black out parts of a page, save it as a PDF in Office and open that here.");
     }
@@ -210,7 +216,11 @@ class OfficeFile : ScrubFile
         {
             var mentioned = new HashSet<string>(documents[name].Descendants().Attributes().Select(a => a.Value));
             foreach (var link in documents[RelsFor(name)].Root.Elements(Rels + "Relationship").ToList())
-                if (Regex.IsMatch((string)link.Attribute("Type") ?? "", Mentioned) && !mentioned.Contains((string)link.Attribute("Id") ?? "")) { link.Remove(); AddFound("Leftover pictures, links or parts that the document no longer shows"); }
+                if (!mentioned.Contains((string)link.Attribute("Id") ?? "") && Regex.IsMatch((string)link.Attribute("Type") ?? "", name == main ? Mentioned + "|" + Listed : Mentioned))
+                {
+                    AddFound(Regex.IsMatch((string)link.Attribute("Type"), Listed) ? "Deleted slides or sheets that were still in the file" : "Leftover pictures, links or parts that the document no longer shows");
+                    link.Remove();
+                }
             if (!documents[RelsFor(name)].Root.Elements().Any(link => ((string)link.Attribute("Type") ?? "").EndsWith("/diagramData"))) RemoveLinks(name, "/diagramDrawing$");
         }
 
@@ -626,7 +636,7 @@ class OfficeFile : ScrubFile
             }
 
             // Pen strokes and older-style boxes can cover text too
-            if (Regex.IsMatch(name, "/ink/", RegexOptions.IgnoreCase))
+            if (IsIn(name, "ink"))
             {
                 if (RemoveAttributes(root, a => a.Name.LocalName == "timeString") > 0) AddFound("Date and time of pen drawings");
                 AddWarning("There are pen drawings. If one covers something, what is under it is STILL IN THE FILE. Save it as a PDF in Office and open that here instead.");
