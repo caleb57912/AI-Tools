@@ -17,7 +17,7 @@ class OfficeFile : ScrubFile
     // Parts that are dropped whole, and what to call them
     static readonly Dictionary<string, string> Dropped = new Dictionary<string, string>
     {
-        { @"^docProps/", "Author, company, dates and other file details" },
+        { @"^docProps/|^package/services/metadata/", "Author, company, dates and other file details" },
         { @"^customXml/", "Custom data stored in the file" },
         { @"/(comments|commentsExtended|commentsIds|commentsExtensible|threadedComment)[^/]*\.xml$|/(comments|threadedComments)/", "Comments" },
         { @"/(people|commentAuthors|authors)\.xml$|/persons/", "Names of people who commented or edited" },
@@ -282,10 +282,13 @@ class OfficeFile : ScrubFile
             // A link can give away what its blacked-out text said
             foreach (var link in root.Descendants(W + "hyperlink").Where(e => e.Descendants().Any(IsText) && e.Descendants().Where(IsText).All(text => text.Value.Trim() == "" || text.Value == Replacement)).ToList()) link.ReplaceWith(link.Nodes());
 
+            if (RemoveAll(root, e => e.Name == W + "fldData") > 0) AddFound("Data packed behind fields, such as full citation records");
+            RedactFields(root);
+
             // Fields hold a hidden instruction next to the text they show
             string fields = string.Join(" ", root.Descendants(W + "instrText").Select(e => e.Value).Concat(root.Descendants(W + "fldSimple").Attributes(W + "instr").Select(a => a.Value)));
             if (Regex.IsMatch(fields, @"\b[A-Z]:\\|\\\\|file:", RegexOptions.IgnoreCase)) AddWarning("A hidden field holds a folder or file path. In Word press Alt+F9 to see fields, and Ctrl+Shift+F9 to turn a selected field into plain text.");
-            foreach (Match address in Regex.Matches(fields, @"https?://[^\s""]+", RegexOptions.IgnoreCase)) AddSite(address.Value);
+            foreach (Match address in Regex.Matches(fields, @"https?://[^\s""]+|mailto:[^\s""]+", RegexOptions.IgnoreCase)) AddSite(address.Value);
             if (root.Descendants().Any(e => e.Name.LocalName == "imagedata" && e.Attributes().Any(a => Regex.IsMatch(a.Name.LocalName, "^crop(left|right|top|bottom)$")))) AddWarning("An older-style picture is cropped, and still holds the part that was cropped off. In Word use Picture Format > Compress Pictures > Delete cropped areas.");
         }
 
@@ -354,6 +357,34 @@ class OfficeFile : ScrubFile
             }
             else if (run.Descendants().Any(e => IsText(e) && e.Value.Trim() != "")) AddWarning("Some light text sits on a black background. It was kept, because it looks readable.");
         }
+    }
+
+    // The hidden instruction of a field, such as the address of a link, can say what its blacked-out text said. Keep only the text.
+    static void RedactFields(XElement root)
+    {
+        foreach (var field in root.Descendants(W + "fldSimple").Where(e => IsRedacted(e.Descendants())).ToList()) field.ReplaceWith(field.Nodes());
+
+        // Most fields have no element around them. They run from a start mark to an end mark, and one can sit inside another.
+        var open = new Stack<Tuple<List<XElement>, List<XElement>>>();
+        var gone = new List<XElement>();
+        foreach (var e in root.Descendants())
+        {
+            string mark = e.Name == W + "fldChar" ? (string)e.Attribute(W + "fldCharType") : null;
+            if (mark == "begin") open.Push(Tuple.Create(new List<XElement>(), new List<XElement>()));
+            if (open.Count == 0) continue;
+            if (mark != null || e.Name == W + "instrText") open.Peek().Item1.Add(e);
+            else if (IsText(e)) foreach (var field in open) field.Item2.Add(e);
+            if (mark != "end") continue;
+            var done = open.Pop();
+            if (IsRedacted(done.Item2)) gone.AddRange(done.Item1);
+        }
+        foreach (var e in gone) e.Remove();
+    }
+
+    static bool IsRedacted(IEnumerable<XElement> elements)
+    {
+        var words = elements.Where(e => IsText(e) && e.Name != W + "instrText" && e.Value.Trim() != "").ToList();
+        return words.Count > 0 && words.All(e => e.Value == Replacement);
     }
 
     // Black can be the background color itself, or a solid pattern drawn over it in the pattern's own color
@@ -578,6 +609,9 @@ class OfficeFile : ScrubFile
                 if (shape.Attribute("name") != null) shape.SetAttributeValue("name", "Item " + (string)shape.Attribute("id"));
                 if (IsYes(shape.Attribute("hidden"))) AddWarning("A picture or shape is hidden but still in the file.");
             }
+            // Word can pack a whole second copy of a drawing, with the original picture, into one setting
+            if (RemoveAttributes(root, a => a.Name.NamespaceName == "urn:schemas-microsoft-com:office:office" && a.Name.LocalName == "gfxdata") > 0) AddFound("Hidden second copies of drawings");
+
             // The older drawing format, and Word tables, keep descriptions of their own
             if (RemoveAttributes(root, a => a.Parent.Name.NamespaceName == "urn:schemas-microsoft-com:vml" && (a.Name == "alt" || a.Name == "title" || a.Name.NamespaceName == "urn:schemas-microsoft-com:office:office" && a.Name.LocalName == "title") && a.Value != "") +
                 RemoveAll(root, e => e.Name == W + "tblCaption" || e.Name == W + "tblDescription") > 0) AddFound("Picture descriptions (alt text)");

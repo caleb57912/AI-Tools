@@ -240,6 +240,18 @@ static class Tests
         }));
         Check("Word: form answers behind blacked-out text are gone, and other fields are kept " + result.Problem, result.Problem == "" && !result.Text.Contains(Secret) && result.Found.Contains("Form answers") && new[] { "KEEP format", "KEEP choice", "KEEP field" }.All(result.Text.Contains));
 
+        // Word: fields, which hold an instruction behind the text, a packed copy of a drawing, and details kept in an unusual place
+        Func<string, string, string, string> field = (code, look, words) => "<w:r><w:fldChar w:fldCharType=\"begin\"><w:fldData>SECRETDATA</w:fldData></w:fldChar></w:r><w:r><w:instrText> " + code + " </w:instrText></w:r><w:r><w:fldChar w:fldCharType=\"separate\"/></w:r><w:r>" + look + "<w:t>" + words + "</w:t></w:r><w:r><w:fldChar w:fldCharType=\"end\"/></w:r>";
+        result = Clean(".docx", EditZip(word, new Dictionary<string, Func<string, string>>
+        {
+            { "word/document.xml", body("<w:p>" + field("HYPERLINK \"mailto:SECRET@example.com\"", black, "SECRET mail") + field("HYPERLINK \"mailto:keep@example.com\"", "", "KEEP mail") + "<w:fldSimple w:instr=\" DOCPROPERTY SECRET \"><w:r>" + black + "<w:t>SECRET value</w:t></w:r></w:fldSimple><w:fldSimple w:instr=\" PAGE \"><w:r><w:t>7</w:t></w:r></w:fldSimple></w:p>" +
+                "<w:p><w:r><w:pict><v:shape xmlns:v=\"urn:schemas-microsoft-com:vml\" xmlns:o=\"urn:schemas-microsoft-com:office:office\" id=\"KEEPshape\" o:gfxdata=\"SECRETZIP\"/></w:pict></w:r></w:p>") },
+            { "_rels/.rels", relations("<Relationship Id=\"rId99\" Type=\"http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties\" Target=\"package/services/metadata/core-properties/a.psmdcp\"/>") },
+            { "[Content_Types].xml", text => Before(text, "</Types>", "<Default Extension=\"psmdcp\" ContentType=\"application/vnd.openxmlformats-package.core-properties+xml\"/>") }
+        }, new Dictionary<string, byte[]> { { "package/services/metadata/core-properties/a.psmdcp", Encoding.ASCII.GetBytes("<x>SECRET Person</x>") } }));
+        Check("Word: instructions behind blacked-out fields, packed copies and details in an unusual place are gone " + result.Problem, result.Problem == "" && !result.Text.Contains(Secret) && !result.Text.Contains("psmdcp"));
+        Check("Word: other fields are kept, and an email address in one is pointed out", new[] { "keep@example.com", "KEEP mail", " PAGE ", "KEEPshape" }.All(result.Text.Contains) && result.Warnings.Contains("an email address"));
+
         // Word: a sideways photo with its right half cropped off, a cropped drawing, and a footnote of hidden text
         string crop = "<pic:blipFill xmlns:pic=\"http://schemas.openxmlformats.org/drawingml/2006/picture\">{0}<a:srcRect xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\" r=\"50000\"/></pic:blipFill>";
         string drawing = string.Format(Blip, "rId98").Replace("/>", "><a:extLst><a:ext uri=\"x\"><v:svgBlip xmlns:v=\"http://schemas.microsoft.com/office/drawing/2016/SVG/main\" r:embed=\"rId97\"/></a:ext></a:extLst></a:blip>");
