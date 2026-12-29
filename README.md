@@ -80,6 +80,7 @@ It is not a certified medical device, so do not use it as the only basis for a d
 | I want to... | Go to |
 |---|---|
 | See what it does | [**Email Header Analyzer →**](email-header-analyzer/) |
+| Get it for Windows | [**⬇️ Download the app**](https://github.com/caleb57912/AI-Tools/releases/download/email-header-analyzer-v1.5.0/EmailHeaderAnalyzer.exe) |
 | Follow the steps | [**How to use it →**](email-header-analyzer/how-to-use/) |
 | Read the code | [**Source code →**](email-header-analyzer/source/) |
 

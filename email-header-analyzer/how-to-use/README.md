@@ -12,6 +12,8 @@
 
 **Before you start:** don't click links, open attachments or reply to the email you are checking. Copying its headers is safe.
 
+Then [**⬇️ download the app**](https://github.com/caleb57912/AI-Tools/releases/download/email-header-analyzer-v1.5.0/EmailHeaderAnalyzer.exe) and open it. There is nothing to install. Windows may show a warning the first time, because the app is not code-signed. If you downloaded it from this link, click **More info**, then **Run anyway**.
+
 ## 1. Copy the headers
 
 Open the email in your mail app, then follow the row for it. Menu names can differ a little between versions, so each row links to a full guide.
