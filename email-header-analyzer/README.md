@@ -6,6 +6,8 @@
 
 **Paste an email's headers and see whether the sender is real, in plain English.**
 
+[<img src="https://img.shields.io/badge/⬇_Download_for_Windows-2EA043?style=for-the-badge" alt="Download for Windows" height="40">](https://github.com/caleb57912/AI-Tools/releases/download/email-header-analyzer-v1.5.0/EmailHeaderAnalyzer.exe)
+
 Free · Nothing to install · Works offline until you ask for an IP lookup
 
 [How to use it](how-to-use/) · [Source code](source/) · [← All tools](../README.md)
@@ -35,13 +37,12 @@ Results found where a sender could have added them are never counted as a pass.
 
 ## 🚀 How it works
 
-1. **Copy** the headers from your mail app. The steps for Gmail, Outlook and Yahoo are in the window.
-2. **Paste** them into the app, or open an `.eml` file.
-3. **Read** the result, and copy or save a report if you need one.
+1. **Download** the app and open it. Windows may show a warning the first time, because the app is not code-signed.
+2. **Copy** the headers from your mail app. The steps for Gmail, Outlook and Yahoo are in the window.
+3. **Paste** them into the app, or open an `.eml` file.
+4. **Read** the result, and copy or save a report if you need one.
 
 [**Follow the full steps →**](how-to-use/)
-
-The first download isn't published yet. Until then, you can [build the app yourself](source/#-build-it).
 
 ## 🔒 Is it safe?
 
@@ -49,6 +50,16 @@ The first download isn't published yet. Until then, you can [build the app yours
 - **It keeps nothing.** Only a report you choose to save is written to your computer. Reports hide recipients, tenant IDs and message IDs unless you untick **Hide private details**. Names written in the subject can remain, so read a report before you share it.
 - **It opens nothing.** Links and attachments in the email are never touched.
 - **The code is public.** Anyone can [read it](source/), and [GitHub builds and tests it](../.github/workflows/email-header-analyzer.yml).
+
+## ✅ Check your download
+
+To make sure the app is exactly the one published here, open PowerShell in the folder you downloaded it to and run this. It should say `True`:
+
+```powershell
+(Get-FileHash .\EmailHeaderAnalyzer.exe).Hash -eq 'dfedb82a8167327fd545e80f6d3029cd224026ed18c8cc78f1cc01cdc4d39158'
+```
+
+If it says `False`, delete the file and download it again from this page.
 
 ## ❓ What it can't do
 
